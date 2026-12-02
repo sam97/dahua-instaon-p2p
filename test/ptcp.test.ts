@@ -120,3 +120,87 @@ test('closes when the peer stops acknowledging', async () => {
   s.send(bodies.heartbeat());
   assert.equal(await reason, 'peer stopped acknowledging');
 });
+
+// ------------------------------------------------------------------ re-segmented retransmissions
+
+function receiver() {
+  const s = new PtcpSession({ transmit: () => {}, ackDelayMs: 1, heartbeatMs: 60_000 });
+  const got: Body[] = [];
+  s.on('body', (b: Body) => got.push(b));
+  const feed = (sent: number, body: Buffer) => s.input(encodePacket({ sent, recv: 0, pid: 0, lmid: 1, rmid: 0, body }));
+  return { s, got, feed };
+}
+
+const dataOf = (got: Body[]) => got.filter(b => b.type === 'data').map(b => (b as { data: Buffer }).data.toString('hex'));
+
+test('a retransmission that overlaps what we have keeps the new body after it', () => {
+  const { s, got, feed } = receiver();
+  const x = bodies.data(7, crypto.randomBytes(100));
+  const y = bodies.data(7, crypto.randomBytes(50));
+  feed(0, x);
+  feed(50, Buffer.concat([x.subarray(50), y])); // the peer re-segmented: tail of x + all of y
+  assert.deepEqual(dataOf(got), [x.subarray(12).toString('hex'), y.subarray(12).toString('hex')]);
+  assert.equal(s.received, x.length + y.length);
+  assert.equal(s.stats.partialOverlaps, 1);
+  s.close();
+});
+
+test('a body split across datagrams is reassembled', () => {
+  const { s, got, feed } = receiver();
+  const x = bodies.data(7, crypto.randomBytes(300));
+  const y = bodies.status(7, 'DISC');
+  feed(0, x.subarray(0, 100));
+  assert.equal(got.length, 0, 'incomplete body is held back');
+  feed(100, Buffer.concat([x.subarray(100), y]));
+  assert.equal(got.length, 2);
+  assert.deepEqual(dataOf(got), [x.subarray(12).toString('hex')]);
+  assert.equal((got[1] as { status: string }).status, 'DISC');
+  s.close();
+});
+
+test('a parked datagram that overlaps the stream contributes its new tail', () => {
+  const { s, got, feed } = receiver();
+  const x = bodies.data(1, crypto.randomBytes(40));
+  const y = bodies.data(1, crypto.randomBytes(60));
+  const z = bodies.data(1, crypto.randomBytes(30));
+  const stream = Buffer.concat([x, y, z]);
+  feed(0, x);
+  feed(x.length + 20, stream.subarray(x.length + 20)); // early: mid-y to the end
+  assert.equal(got.length, 1);
+  feed(x.length, stream.subarray(x.length, x.length + 30)); // re-segmented fill: first 30 bytes of y
+  assert.deepEqual(dataOf(got), [x, y, z].map(b => b.subarray(12).toString('hex')));
+  assert.equal(s.received, stream.length);
+  s.close();
+});
+
+test('several bodies in one datagram are all delivered', () => {
+  const { s, got, feed } = receiver();
+  feed(0, Buffer.concat([bodies.status(3, 'CONN'), bodies.data(3, Buffer.from('abc')), bodies.heartbeat()]));
+  assert.deepEqual(got.map(b => b.type), ['status', 'data', 'heartbeat']);
+  s.close();
+});
+
+test('commands and zero-length status fill their datagram', () => {
+  const { s, got, feed } = receiver();
+  const sign = Buffer.concat([bodies.command(0x18), Buffer.from('signature-bytes')]);
+  feed(0, sign);
+  const disc0 = Buffer.concat([Buffer.from([0x12, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0, 0]), Buffer.from('DISC\0\0\0\0')]);
+  feed(sign.length, disc0);
+  assert.equal(got[0].type, 'command');
+  assert.equal((got[0] as { payload: Buffer }).payload.toString(), 'signature-bytes');
+  assert.equal(got[1].type, 'status');
+  assert.equal((got[1] as { status: string }).status.replace(/\0+$/, ''), 'DISC');
+  s.close();
+});
+
+test('a body that cannot be delimited closes the session loudly', () => {
+  const { s, feed } = receiver();
+  let reason = '';
+  s.on('closed', (r: string) => (reason = r));
+  const x = bodies.data(1, Buffer.alloc(20));
+  feed(0, x);
+  // A retransmission whose new bytes start with a command: its length is unknown here
+  feed(10, Buffer.concat([x.subarray(10), bodies.command(0x0a), Buffer.from('??')]));
+  assert.match(reason, /unparseable PTCP stream \(body type 0xa/);
+  assert.equal(s.closed, true);
+});

@@ -117,6 +117,36 @@ export function parseBody(b: Buffer): Body {
   }
 }
 
+/**
+ * Length of the body starting at `off`: 0 when more bytes are needed to tell,
+ * null when it can't be delimited. Bodies of unknown length (commands, unknown
+ * types, status without a length) span the rest of their datagram, so they can
+ * only be cut where a datagram starts (`atDatagramStart`).
+ */
+function bodyLength(buf: Buffer, off: number, atDatagramStart: boolean): number | null {
+  const type = buf[off];
+  const rest = buf.length - off;
+  if (type === BodyType.Sync) return 4;
+  if (rest < 4) return 0;
+  const len24 = buf.readUInt32BE(off) & 0xffffff;
+  switch (type) {
+    case BodyType.Data:
+      return 12 + len24;
+    case BodyType.Bind:
+      return 20;
+    case BodyType.Heartbeat:
+      if (len24) return 12 + len24;
+      return atDatagramStart ? rest : 12;
+    case BodyType.Status:
+      if (len24) return 12 + len24;
+      return atDatagramStart ? rest : 16; // length 0: "CONN"/"DISC" fills the datagram
+    default:
+      return atDatagramStart ? rest : null;
+  }
+}
+
+const MAX_PENDING = 1024 * 1024;
+
 // ------------------------------------------------------------------ sequence math
 
 const u32 = (n: number) => n >>> 0;
@@ -161,6 +191,8 @@ export interface PtcpStats {
   outOfOrderIn: number;
   /** Gaps that were later filled by the peer (i.e. it retransmits). */
   gapsFilled: number;
+  /** Retransmissions that overlapped bytes we already had (re-segmented by the peer). */
+  partialOverlaps: number;
 }
 
 /**
@@ -176,6 +208,8 @@ export class PtcpSession extends EventEmitter {
 
   private rcvNext = 0;
   private early = new Map<number, Buffer>();
+  /** In-order bytes of the peer's stream not yet cut into bodies. */
+  private pending: Buffer = Buffer.alloc(0);
   private lastPeerLmid = 0;
 
   private ackTimer: NodeJS.Timeout | null = null;
@@ -185,7 +219,7 @@ export class PtcpSession extends EventEmitter {
   private lastAckProgressAt = Date.now();
   private closedReason: string | null = null;
 
-  readonly stats: PtcpStats = { datagramsIn: 0, datagramsOut: 0, retransmitsOut: 0, duplicatesIn: 0, outOfOrderIn: 0, gapsFilled: 0 };
+  readonly stats: PtcpStats = { datagramsIn: 0, datagramsOut: 0, retransmitsOut: 0, duplicatesIn: 0, outOfOrderIn: 0, gapsFilled: 0, partialOverlaps: 0 };
   heartbeats = true;
 
   private readonly o: Required<Omit<PtcpSessionOptions, 'log'>> & Pick<PtcpSessionOptions, 'log'>;
@@ -290,14 +324,8 @@ export class PtcpSession extends EventEmitter {
 
     const len = p.body.length;
     if (p.sent === this.rcvNext) {
-      this.accept(p.body);
-      while (this.early.size) {
-        const next = this.early.get(this.rcvNext);
-        if (!next) break;
-        this.early.delete(this.rcvNext);
-        this.stats.gapsFilled++;
-        this.accept(next);
-      }
+      this.accept(p.body, true);
+      this.drainEarly();
       this.scheduleAck(this.early.size > 0);
     } else if (seqAfter(p.sent, this.rcvNext)) {
       // A gap: keep it for later and tell the peer right away where we are
@@ -309,19 +337,68 @@ export class PtcpSession extends EventEmitter {
     } else {
       const end = u32(p.sent + len);
       if (seqAfter(end, this.rcvNext)) {
-        // Overlaps what we have: take only the new tail (not seen from Dahua so far)
-        this.accept(p.body.subarray(u32(this.rcvNext - p.sent)), true);
+        // A re-segmented retransmission overlapping what we have: take only the new tail
+        this.stats.partialOverlaps++;
+        this.accept(p.body.subarray(u32(this.rcvNext - p.sent)), false);
+        this.drainEarly();
       } else this.stats.duplicatesIn++;
       this.scheduleAck(true);
     }
     return true;
   }
 
-  private accept(body: Buffer, partial = false): void {
-    this.rcvNext = u32(this.rcvNext + body.length);
-    if (partial) return; // a tail of a body can't be parsed on its own
-    const parsed = parseBody(body);
-    this.emit('body', parsed);
+  /** Moves parked datagrams that now continue the stream (exactly, or overlapping it). */
+  private drainEarly(): void {
+    while (this.early.size && !this.closed) {
+      const exact = this.early.get(this.rcvNext);
+      if (exact) {
+        this.early.delete(this.rcvNext);
+        this.stats.gapsFilled++;
+        this.accept(exact, true);
+        continue;
+      }
+      let progressed = false;
+      for (const [offset, body] of this.early) {
+        if (seqAfter(offset, this.rcvNext)) continue; // still ahead of a gap
+        this.early.delete(offset);
+        const end = u32(offset + body.length);
+        if (seqAfter(end, this.rcvNext)) {
+          this.stats.gapsFilled++;
+          this.stats.partialOverlaps++;
+          this.accept(body.subarray(u32(this.rcvNext - offset)), false);
+          progressed = true;
+          break;
+        }
+      }
+      if (!progressed) return;
+    }
+  }
+
+  /**
+   * Adds in-order bytes to the stream and emits every complete body in it.
+   * `whole`: the bytes are a complete datagram body (its start is a body boundary
+   * when nothing is pending). Bodies are cut by their header lengths, so a
+   * retransmission that the peer re-segmented differently still parses.
+   */
+  private accept(bytes: Buffer, whole: boolean): void {
+    this.rcvNext = u32(this.rcvNext + bytes.length);
+    const datagramStart = whole ? this.pending.length : -1;
+    const buf = this.pending.length ? Buffer.concat([this.pending, bytes]) : bytes;
+    let off = 0;
+    while (off < buf.length) {
+      const len = bodyLength(buf, off, off === datagramStart);
+      if (len === null) {
+        this.pending = Buffer.alloc(0);
+        this.close(`unparseable PTCP stream (body type 0x${buf[off].toString(16)} at a segment boundary)`);
+        return;
+      }
+      if (len === 0 || off + len > buf.length) break; // incomplete: wait for more bytes
+      this.emit('body', parseBody(buf.subarray(off, off + len)));
+      if (this.closed) return;
+      off += len;
+    }
+    this.pending = off < buf.length ? Buffer.from(buf.subarray(off)) : Buffer.alloc(0);
+    if (this.pending.length > MAX_PENDING) this.close('unparseable PTCP stream (body larger than 1 MB)');
   }
 
   private onPeerAck(ack: number): void {
