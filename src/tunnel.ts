@@ -5,6 +5,7 @@ import net from 'node:net';
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { DhSocket, Logger } from './dhhttp.js';
+import { ClientCredentials, CloudProfile, ProfileName, resolveProfile } from './profiles.js';
 import { relayHandshake, HandshakeResult, DeviceBusy } from './handshake.js';
 import { Body, bodies, PtcpSession, PtcpStats } from './ptcp.js';
 
@@ -12,7 +13,11 @@ export interface TunnelOptions {
   serial: string;
   /** Only 'relay' is implemented; it is what works behind 4G / CGNAT. */
   mode?: 'relay';
-  /** Cloud entry point (default Easy4ip, used by Dahua, Intelbras Mibo, Imou). */
+  /** Cloud the device is registered with (default easy4ip: Dahua, Intelbras Mibo, Imou). */
+  profile?: ProfileName | CloudProfile;
+  /** Client identity for the cloud (required for instaon; or INSTAON_CLIENT_USERNAME / INSTAON_CLIENT_USERKEY). */
+  client?: ClientCredentials;
+  /** Overrides the profile's main server ("host:port"). */
   cloud?: string;
   log?: Logger;
   timeoutMs?: number;
@@ -95,12 +100,13 @@ export class Tunnel extends EventEmitter {
   }
 
   static async open(opts: TunnelOptions): Promise<Tunnel> {
+    const profile = resolveProfile(opts.profile, { client: opts.client, server: opts.cloud });
     const deadline = Date.now() + (opts.busyRetryMs ?? BUSY_RETRY_MS);
     for (let attempt = 1; ; attempt++) {
-      const sock = new DhSocket(opts.log);
+      const sock = new DhSocket(opts.log, profile);
       await sock.bind();
       try {
-        const hs = await relayHandshake(sock, opts.serial, { log: opts.log, timeoutMs: opts.timeoutMs, cloud: opts.cloud });
+        const hs = await relayHandshake(sock, opts.serial, { log: opts.log, timeoutMs: opts.timeoutMs });
         return new Tunnel(sock, hs.session, hs, opts.log);
       } catch (err) {
         sock.close();

@@ -2,26 +2,41 @@
 import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { Command } from 'commander';
-import { openTunnel } from './tunnel.js';
+import { openTunnel, TunnelOptions } from './tunnel.js';
+import type { ProfileName } from './profiles.js';
 import { captureKeyframe, openRtsp, CameraRtspOptions } from './camera.js';
 import type { VideoFrame } from './rtsp.js';
 
 const program = new Command();
-program.name('dahua-p2p').description('Dahua/Intelbras (Easy4ip) P2P tunnel');
+program.name('dahua-instaon-p2p').description('Dahua P2P tunnel (Easy4ip, InstaOn / CP Plus)');
+
+interface ConnOpts {
+  profile: string;
+  verbose?: boolean;
+}
+
+/** Options shared by every command that opens a tunnel. */
+const withConnOptions = (c: Command) =>
+  c.option('--profile <name>', 'cloud the device is registered with: easy4ip or instaon (instaon reads INSTAON_CLIENT_USERNAME / INSTAON_CLIENT_USERKEY)', 'easy4ip');
+
+const tunnelOptions = (serial: string, o: ConnOpts, log?: (m: string) => void): TunnelOptions => ({
+  serial,
+  profile: o.profile as ProfileName,
+  log,
+});
 
 const logger = (verbose: boolean) => (verbose ? (m: string) => console.error(`[${new Date().toISOString().slice(11, 23)}] ${m}`) : undefined);
 
-program
-  .command('tunnel')
+withConnOptions(program.command('tunnel'))
   .description('expose a device port (default RTSP) on a local TCP port through the cloud relay')
   .argument('<serial>', 'device serial number')
   .option('-l, --listen <port>', 'local port', '1554')
   .option('-r, --remote <port>', 'device port', '554')
   .option('--host <host>', 'local bind address', '127.0.0.1')
   .option('-v, --verbose', 'log the handshake and PTCP events')
-  .action(async (serial: string, o: { listen: string; remote: string; host: string; verbose?: boolean }) => {
+  .action(async (serial: string, o: ConnOpts & { listen: string; remote: string; host: string }) => {
     const log = logger(!!o.verbose);
-    const tunnel = await openTunnel({ serial, log });
+    const tunnel = await openTunnel(tunnelOptions(serial, o, log));
     await tunnel.listen(Number(o.listen), Number(o.remote), o.host);
     console.error(`tunnel ready in ${tunnel.stats.handshakeMs} ms: ${o.host}:${o.listen} → ${serial}:${o.remote}`);
     const timer = setInterval(() => console.error(`stats ${JSON.stringify(tunnel.stats)}`), 5000);
@@ -34,7 +49,7 @@ program
     process.on('SIGTERM', () => tunnel.close('terminated'));
   });
 
-interface CamOpts {
+interface CamOpts extends ConnOpts {
   user?: string;
   pass?: string;
   channel: string;
@@ -44,8 +59,8 @@ interface CamOpts {
 }
 
 const camOptions = (o: CamOpts, log?: (m: string) => void): CameraRtspOptions => ({
-  user: o.user,
-  pass: o.pass,
+  user: o.user ?? process.env.DAHUA_P2P_USER ?? 'admin',
+  pass: o.pass ?? process.env.DAHUA_P2P_PASS,
   channel: Number(o.channel),
   subtype: Number(o.subtype),
   path: o.path,
@@ -53,10 +68,10 @@ const camOptions = (o: CamOpts, log?: (m: string) => void): CameraRtspOptions =>
 });
 
 const withCamOptions = (c: Command) =>
-  c
+  withConnOptions(c)
     .argument('<serial>', 'device serial number')
-    .option('-u, --user <user>', 'device user', 'admin')
-    .option('-p, --pass <pass>', 'device password')
+    .option('-u, --user <user>', 'device user (or DAHUA_P2P_USER; default admin)')
+    .option('-p, --pass <pass>', 'device password (better: DAHUA_P2P_PASS, since arguments are visible to other users)')
     .option('-c, --channel <n>', 'channel', '1')
     .option('-s, --subtype <n>', 'stream: 0 main, 1 sub', '1')
     .option('--path <path>', 'custom RTSP path (overrides channel/subtype)')
@@ -76,7 +91,7 @@ withCamOptions(program.command('snapshot').description('take photos (first keyfr
   .option('-i, --interval <s>', 'seconds between photos (same tunnel)', '5')
   .action(async (serial: string, o: CamOpts & { out?: string; count: string; interval: string }) => {
     const log = logger(!!o.verbose);
-    const tunnel = await openTunnel({ serial, log });
+    const tunnel = await openTunnel(tunnelOptions(serial, o, log));
     console.error(`tunnel ready in ${tunnel.stats.handshakeMs} ms (${tunnel.stats.udpBytesIn + tunnel.stats.udpBytesOut} B)`);
     let ok = 0;
     const count = Number(o.count);
@@ -101,7 +116,7 @@ withCamOptions(program.command('soak').description('stream live video and report
   .option('-m, --minutes <n>', 'duration', '5')
   .action(async (serial: string, o: CamOpts & { minutes: string }) => {
     const log = logger(!!o.verbose);
-    const tunnel = await openTunnel({ serial, log });
+    const tunnel = await openTunnel(tunnelOptions(serial, o, log));
     const client = await openRtsp(tunnel, camOptions(o, log));
     let frames = 0;
     let keyframes = 0;

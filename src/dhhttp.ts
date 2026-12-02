@@ -2,12 +2,16 @@
 import crypto from 'node:crypto';
 import dgram from 'node:dgram';
 import dns from 'node:dns/promises';
+import { CloudProfile, resolveProfile, wsseCreated } from './profiles.js';
+import { redact } from './redact.js';
 
-/** Client credentials shared by every Dahua client (recovered from SmartPSS Lite). */
+const DEFAULT_PROFILE = resolveProfile('easy4ip');
+
+/** Client credentials shared by every Dahua client (recovered from SmartPSS Lite). Kept for compatibility. */
 export const EASY4IP = {
-  server: 'www.easy4ipcloud.com:8800',
-  username: 'cba1b29e32cb17aa46b8ff9e73c7f40b',
-  userkey: '996103384cdf19179e19243e959bbf8b',
+  server: DEFAULT_PROFILE.server,
+  username: DEFAULT_PROFILE.client.username,
+  userkey: DEFAULT_PROFILE.client.userkey,
 };
 
 export interface DhResponse {
@@ -74,22 +78,36 @@ export function parseDhResponse(raw: string): DhResponse {
   return { code: Number(m[1]), status: m[2], headers, body: parseXmlFlat(bodyText), raw };
 }
 
-function wsseHeader(): string {
-  const nonce = crypto.randomInt(0, 2 ** 31);
-  const created = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
-  const digest = crypto
-    .createHash('sha1')
-    .update(`${nonce}${created}DHP2P:${EASY4IP.username}:${EASY4IP.userkey}`)
-    .digest('base64');
+/** Fixes the WSSE nonce and timestamp (tests only). */
+export interface WsseFixed {
+  nonce: number;
+  created: string;
+}
+
+function wsseHeader(profile: CloudProfile, fixed?: WsseFixed): string {
+  const { username, userkey } = profile.client;
+  const nonce = fixed?.nonce ?? crypto.randomInt(0, 2 ** 31);
+  const created = fixed?.created ?? wsseCreated(profile.wsseTime);
+  const digest = crypto.createHash('sha1').update(`${nonce}${created}DHP2P:${username}:${userkey}`).digest('base64');
   return (
     'Authorization: WSSE profile="UsernameToken"\r\n' +
-    `X-WSSE: UsernameToken Username="${EASY4IP.username}", PasswordDigest="${digest}", Nonce="${nonce}", Created="${created}"\r\n`
+    `X-WSSE: UsernameToken Username="${username}", PasswordDigest="${digest}", Nonce="${nonce}", Created="${created}"\r\n`
   );
 }
 
-export function buildDhRequest(path: string, cseq: number, body?: string): Buffer {
-  const method = body === undefined ? 'DHGET' : 'DHPOST';
-  return Buffer.from(`${method} ${path} HTTP/1.1\r\nCSeq: ${cseq}\r\n${wsseHeader()}\r\n${body ?? ''}`);
+export function buildDhRequest(
+  path: string,
+  cseq: number,
+  body?: string,
+  profile: CloudProfile = DEFAULT_PROFILE,
+  fixed?: WsseFixed,
+): Buffer {
+  const method = `${profile.methodPrefix}${body === undefined ? 'GET' : 'POST'}`;
+  let head = `${method} ${path} HTTP/1.1\r\n`;
+  for (const [name, value] of Object.entries(profile.headers)) head += `${name}: ${value}\r\n`;
+  head += `CSeq: ${cseq}\r\n${wsseHeader(profile, fixed)}`;
+  if (profile.contentHeaders && body) head += `Content-Type: \r\nContent-Length: ${Buffer.byteLength(body)}\r\n`;
+  return Buffer.from(`${head}\r\n${body ?? ''}`);
 }
 
 /** Responses without a CSeq header (some relay agents omit it) match any request. */
@@ -116,7 +134,13 @@ export class DhSocket {
   bytesOut = 0;
   private closed = false;
 
-  constructor(private log?: Logger) {
+  readonly profile: CloudProfile;
+
+  constructor(
+    private log?: Logger,
+    profile?: CloudProfile,
+  ) {
+    this.profile = profile ?? DEFAULT_PROFILE;
     this.sock.on('message', (msg, rinfo) => {
       this.bytesIn += msg.length + 28; // + IPv4/UDP headers: what a metered link bills
       if (isDhResponse(msg)) {
@@ -126,7 +150,7 @@ export class DhSocket {
         } catch {
           return;
         }
-        this.log?.(`<<< ${rinfo.address}:${rinfo.port} ${res.code} ${res.status} ${JSON.stringify(res.body)}`);
+        this.log?.(redact(`<<< ${rinfo.address}:${rinfo.port} ${res.code} ${res.status} ${JSON.stringify(res.body)}`));
         const i = this.waiters.findIndex(w => sameEndpoint(w.from, rinfo) && matchesCseq(res, w.cseqs));
         if (i >= 0) this.waiters.splice(i, 1)[0].resolve(res);
         else this.early.push({ from: { host: rinfo.address, port: rinfo.port }, res });
@@ -154,8 +178,9 @@ export class DhSocket {
 
   /** Sends a request without waiting; returns its CSeq (answer collected later with `read`). */
   request(to: Endpoint, path: string, body?: string): number {
-    this.log?.(`>>> ${to.host}:${to.port} ${body === undefined ? 'DHGET' : 'DHPOST'} ${path}${body ? ' ' + body : ''}`);
-    this.send(to, buildDhRequest(path, ++this.cseq, body));
+    const method = `${this.profile.methodPrefix}${body === undefined ? 'GET' : 'POST'}`;
+    this.log?.(redact(`>>> ${to.host}:${to.port} ${method} ${path}${body ? ' ' + body : ''}`));
+    this.send(to, buildDhRequest(path, ++this.cseq, body, this.profile));
     return this.cseq;
   }
 

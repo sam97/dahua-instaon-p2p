@@ -9,7 +9,7 @@
 //   main   /device/{SN}/relay-channel        (device is told to join the agent)
 //   agent  PTCP SYNC ⇄ device SYNC           → the agent now forwards our PTCP to the device
 import crypto from 'node:crypto';
-import { DhSocket, EASY4IP, Endpoint, Logger, resolveEndpoint } from './dhhttp.js';
+import { DhSocket, Endpoint, Logger, resolveEndpoint } from './dhhttp.js';
 import { decryptDeviceInfo, DeviceInfo } from './crypto.js';
 import { bodies, PtcpSession } from './ptcp.js';
 
@@ -50,7 +50,7 @@ export async function relayHandshake(
   const timings: Record<string, number> = {};
   const mark = (k: string) => (timings[k] = Date.now() - t0);
 
-  const main = await resolveEndpoint(opts.cloud || EASY4IP.server);
+  const main = await resolveEndpoint(opts.cloud || sock.profile.server);
   await sock.call(main, '/probe/p2psrv');
   const online = await sock.call(main, `/online/p2psrv/${serial}`);
   const us = online.body['body/US'];

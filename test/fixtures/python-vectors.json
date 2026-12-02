@@ -1,0 +1,62 @@
+{
+  "nonce": 1234567890,
+  "requests": [
+    {
+      "cloud": "instaon",
+      "path": "/probe/p2psrv",
+      "body": null,
+      "cseq": 7,
+      "bytes": "NFGET /probe/p2psrv HTTP/1.1\r\nX-Version: 6.7.15\r\nX-Sversion: 1.1.0\r\nX-ToUType: Client/KVMSProLite_Win\r\nCSeq: 7\r\nAuthorization: WSSE profile=\"UsernameToken\"\r\nX-WSSE: UsernameToken Username=\"test-client-user\", PasswordDigest=\"vmmaej1jKf1BmIp5Ex5a7LjuKN4=\", Nonce=\"1234567890\", Created=\"2026-12-01T15:30:45+05:30\"\r\n\r\n"
+    },
+    {
+      "cloud": "instaon",
+      "path": "/device/SN123/p2p-channel",
+      "body": "<body><Identify>1 2 3</Identify></body>",
+      "cseq": 8,
+      "bytes": "NFPOST /device/SN123/p2p-channel HTTP/1.1\r\nX-Version: 6.7.15\r\nX-Sversion: 1.1.0\r\nX-ToUType: Client/KVMSProLite_Win\r\nCSeq: 8\r\nAuthorization: WSSE profile=\"UsernameToken\"\r\nX-WSSE: UsernameToken Username=\"test-client-user\", PasswordDigest=\"vmmaej1jKf1BmIp5Ex5a7LjuKN4=\", Nonce=\"1234567890\", Created=\"2026-12-01T15:30:45+05:30\"\r\nContent-Type: \r\nContent-Length: 39\r\n\r\n<body><Identify>1 2 3</Identify></body>"
+    },
+    {
+      "cloud": "easy4ip",
+      "path": "/probe/p2psrv",
+      "body": null,
+      "cseq": 7,
+      "bytes": "DHGET /probe/p2psrv HTTP/1.1\r\nCSeq: 7\r\nAuthorization: WSSE profile=\"UsernameToken\"\r\nX-WSSE: UsernameToken Username=\"test-client-user\", PasswordDigest=\"53fWQxZlpb9FPL54e6INFqK4aBA=\", Nonce=\"1234567890\", Created=\"2026-12-01T10:00:45Z\"\r\n\r\n"
+    },
+    {
+      "cloud": "easy4ip",
+      "path": "/device/SN123/p2p-channel",
+      "body": "<body><Identify>1 2 3</Identify></body>",
+      "cseq": 8,
+      "bytes": "DHPOST /device/SN123/p2p-channel HTTP/1.1\r\nCSeq: 8\r\nAuthorization: WSSE profile=\"UsernameToken\"\r\nX-WSSE: UsernameToken Username=\"test-client-user\", PasswordDigest=\"53fWQxZlpb9FPL54e6INFqK4aBA=\", Nonce=\"1234567890\", Created=\"2026-12-01T10:00:45Z\"\r\nContent-Type: \r\nContent-Length: 39\r\n\r\n<body><Identify>1 2 3</Identify></body>"
+    }
+  ],
+  "created": {
+    "local-offset": "2026-12-01T15:30:45+05:30",
+    "utc": "2026-12-01T10:00:45Z"
+  },
+  "crypto": {
+    "user": "admin",
+    "pass": "pa ss:word!",
+    "randsalt": "abcdef0123456789",
+    "key": "17DA1388BF1538A254A3B36D01905196",
+    "plain": "127.0.0.1:50000",
+    "enc": "8EY/EiL6pC0lgMt4vTJI",
+    "dec": "127.0.0.1:50000",
+    "auth": "<CreateDate>1764583245</CreateDate><DevAuth>hPNyjp0P4gvLWVG5V4qzffQkT2NdYw1awbypPQyrg1U=</DevAuth><Nonce>1234567890</Nonce><RandSalt>abcdef0123456789</RandSalt><UserName>admin</UserName>",
+    "authNoSalt": "<CreateDate>1764583245</CreateDate><DevAuth>vCJUQI7wGPw/JQkfjgQFo5h4G92tszmY0Aziei0ckJw=</DevAuth><Nonce>1234567890</Nonce><UserName>admin</UserName>",
+    "createDate": 1764583245
+  },
+  "info": {
+    "enc": "sLwAgMEOWisMO6lxkxJEA7WGvk7vG83k/rVNd/nlI7EZq49jINRQLg6Ui7nWbbYLY2qmJkM02vorzUgIkhxQm4Q=",
+    "plain": {
+      "httpport": 80,
+      "randsalt": "abcdef0123456789",
+      "rtspport": 554
+    },
+    "pyDecoded": {
+      "httpport": 80,
+      "randsalt": "abcdef0123456789",
+      "rtspport": 554
+    }
+  }
+}
