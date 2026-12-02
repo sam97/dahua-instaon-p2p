@@ -97,7 +97,26 @@ test('offsets survive 32-bit wrap-around', () => {
   s.input(encodePacket({ sent: (0xfffffff8 + body.length) >>> 0, recv: 0, pid: 0, lmid: 2, rmid: 0, body }));
   assert.equal(got.length, 2);
   assert.equal(s.received, (0xfffffff8 + 2 * body.length) >>> 0);
+  assert.equal(s.stats.recvWraps, 1);
+  assert.equal(s.stats.bytesIn, 2 * body.length);
   s.close();
+});
+
+test('a lossy stream crossing 2^32 arrives intact, retransmissions included', async () => {
+  const { a, b } = lossyPair({ loss: 0.05, dup: 0.05, maxDelayMs: 25, seed: 9 });
+  // Both ends 64 KB before the wrap, as after ~4.8 h of a main stream
+  (a as any).sndNext = (a as any).sndUna = 0xffff0000;
+  (b as any).rcvNext = 0xffff0000;
+  const got = collect(b, 4);
+  const payload = crypto.randomBytes(200_000);
+  a.sendData(4, payload);
+  await waitFor(() => got.reduce((n, x) => n + x.length, 0) >= payload.length, 20_000);
+  assert.ok(Buffer.concat(got).equals(payload));
+  assert.equal(b.stats.recvWraps, 1);
+  assert.ok(a.stats.retransmitsOut > 0);
+  await waitFor(() => a.unacked === 0, 5000);
+  a.close();
+  b.close();
 });
 
 test('a stream crosses a lossy, duplicating, reordering link intact', async () => {

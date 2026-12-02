@@ -193,6 +193,10 @@ export interface PtcpStats {
   gapsFilled: number;
   /** Retransmissions that overlapped bytes we already had (re-segmented by the peer). */
   partialOverlaps: number;
+  /** In-order bytes received from the peer (a plain total; the offsets wrap at 2^32). */
+  bytesIn: number;
+  /** Times the peer's 32-bit stream offset wrapped around. */
+  recvWraps: number;
 }
 
 /**
@@ -219,7 +223,7 @@ export class PtcpSession extends EventEmitter {
   private lastAckProgressAt = Date.now();
   private closedReason: string | null = null;
 
-  readonly stats: PtcpStats = { datagramsIn: 0, datagramsOut: 0, retransmitsOut: 0, duplicatesIn: 0, outOfOrderIn: 0, gapsFilled: 0, partialOverlaps: 0 };
+  readonly stats: PtcpStats = { datagramsIn: 0, datagramsOut: 0, retransmitsOut: 0, duplicatesIn: 0, outOfOrderIn: 0, gapsFilled: 0, partialOverlaps: 0, bytesIn: 0, recvWraps: 0 };
   heartbeats = true;
 
   private readonly o: Required<Omit<PtcpSessionOptions, 'log'>> & Pick<PtcpSessionOptions, 'log'>;
@@ -381,7 +385,10 @@ export class PtcpSession extends EventEmitter {
    * retransmission that the peer re-segmented differently still parses.
    */
   private accept(bytes: Buffer, whole: boolean): void {
-    this.rcvNext = u32(this.rcvNext + bytes.length);
+    const next = u32(this.rcvNext + bytes.length);
+    if (next < this.rcvNext) this.stats.recvWraps++;
+    this.rcvNext = next;
+    this.stats.bytesIn += bytes.length;
     const datagramStart = whole ? this.pending.length : -1;
     const buf = this.pending.length ? Buffer.concat([this.pending, bytes]) : bytes;
     let off = 0;
