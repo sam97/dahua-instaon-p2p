@@ -40,6 +40,11 @@ export interface TunnelOptions {
    * Concurrent falls back to serial by itself if the device refuses a second connection.
    */
   realms?: RealmMode;
+  /**
+   * Most bytes kept for one connection whose reader can't keep up (UDP can't slow
+   * the device down). Past this, only that connection is closed. Default 8 MB.
+   */
+  maxRealmBufferBytes?: number;
 }
 
 export type RealmMode = 'concurrent' | 'serial';
@@ -57,19 +62,54 @@ const BIND_TIMEOUT_MS = 8000;
 const BUSY_RETRY_MS = 35_000;
 const BUSY_RETRY_WAIT_MS = 4000;
 const DISC_TIMEOUT_MS = 2000;
+const MAX_REALM_BUFFER = 8 * 1024 * 1024;
 
 class Realm extends Duplex {
   private finished = false;
+  private endPending = false;
+  /** Data the reader hasn't asked for yet (the device can't be slowed down). */
+  private queue: Buffer[] = [];
+  private queued = 0;
+  private flowing = true;
 
   constructor(
     readonly id: number,
     private tunnel: Tunnel,
+    private maxBuffer: number,
   ) {
     super({ allowHalfOpen: false });
   }
 
+  /** Bytes waiting for a slow reader. */
+  get backlog(): number {
+    return this.queued + this.readableLength;
+  }
+
+  /** Called by the tunnel with the device's data. */
+  deliver(data: Buffer): void {
+    if (this.destroyed || this.finished) return;
+    if (this.flowing && this.queue.length === 0) {
+      this.flowing = this.push(data);
+      return;
+    }
+    this.queue.push(data);
+    this.queued += data.length;
+    if (this.backlog > this.maxBuffer) {
+      this.destroy(new Error(`reader too slow: over ${Math.round(this.maxBuffer / 1048576)} MB waiting, connection closed`));
+    }
+  }
+
   _read(): void {
-    /* data is pushed as the device sends it (UDP has no back-pressure) */
+    this.flowing = true;
+    while (this.flowing && this.queue.length) {
+      const b = this.queue.shift()!;
+      this.queued -= b.length;
+      this.flowing = this.push(b);
+    }
+    if (this.endPending && this.queue.length === 0) {
+      this.endPending = false;
+      this.push(null);
+    }
   }
 
   _write(chunk: Buffer, _enc: BufferEncoding, cb: (err?: Error | null) => void): void {
@@ -92,7 +132,8 @@ class Realm extends Duplex {
   remoteClosed(): void {
     if (this.finished) return;
     this.finished = true;
-    this.push(null);
+    if (this.queue.length) this.endPending = true;
+    else this.push(null);
   }
 }
 
@@ -104,6 +145,7 @@ export class Tunnel extends EventEmitter {
   /** In serial mode, the next bind waits for the previous realm's DISC. */
   private gate: Promise<void> = Promise.resolve();
   private realmMode: RealmMode;
+  private maxRealmBuffer: number;
   private closeReason: string | null = null;
 
   private constructor(
@@ -111,10 +153,11 @@ export class Tunnel extends EventEmitter {
     readonly session: PtcpSession,
     readonly handshake: HandshakeResult,
     private log?: Logger,
-    realms: RealmMode = 'concurrent',
+    opts: Pick<TunnelOptions, 'realms' | 'maxRealmBufferBytes'> = {},
   ) {
     super();
-    this.realmMode = realms;
+    this.realmMode = opts.realms ?? 'concurrent';
+    this.maxRealmBuffer = opts.maxRealmBufferBytes ?? MAX_REALM_BUFFER;
     session.on('body', (b: Body) => this.onBody(b));
     session.on('closed', (reason: string) => this.close(reason));
   }
@@ -133,7 +176,7 @@ export class Tunnel extends EventEmitter {
           channelAuth: opts.channelAuth,
           mode: opts.mode,
         });
-        return new Tunnel(hs.sockets, hs.session, hs, opts.log, opts.realms);
+        return new Tunnel(hs.sockets, hs.session, hs, opts.log, opts);
       } catch (err) {
         sock.close();
         if (!(err instanceof DeviceBusy) || Date.now() + BUSY_RETRY_WAIT_MS > deadline) throw err;
@@ -143,8 +186,31 @@ export class Tunnel extends EventEmitter {
     }
   }
 
+  /**
+   * Runs a tunnel over an already established PTCP session (tests, custom transports).
+   * @internal
+   */
+  static attach(session: PtcpSession, opts: Pick<TunnelOptions, 'realms' | 'maxRealmBufferBytes' | 'log'> = {}): Tunnel {
+    const hs: HandshakeResult = {
+      peer: { host: '0.0.0.0', port: 0 },
+      session,
+      info: null,
+      device: {},
+      timings: {},
+      authenticated: false,
+      mode: 'relay',
+      sockets: [],
+    };
+    return new Tunnel([], session, hs, opts.log, opts);
+  }
+
   get closed(): boolean {
     return this.closeReason !== null;
+  }
+
+  /** Connections open right now. */
+  get openRealms(): number {
+    return this.realms.size;
   }
 
   get stats(): TunnelStats {
@@ -181,7 +247,7 @@ export class Tunnel extends EventEmitter {
     const run = async (): Promise<Duplex> => {
       if (this.closed) throw new Error(`tunnel closed (${this.closeReason})`);
       const id = crypto.randomInt(1, 0x7fffffff);
-      const realm = new Realm(id, this);
+      const realm = new Realm(id, this, this.maxRealmBuffer);
       this.realms.set(id, realm);
       const ok = await new Promise<boolean>(resolve => {
         const timer = setTimeout(() => {
@@ -221,7 +287,10 @@ export class Tunnel extends EventEmitter {
         realm => {
           client.pipe(realm).pipe(client);
           client.on('error', () => realm.destroy());
-          realm.on('error', () => client.destroy());
+          realm.on('error', err => {
+            this.log?.(`listen: ${err.message}`);
+            client.destroy();
+          });
           client.on('close', () => realm.destroy());
           realm.on('close', () => client.destroy());
         },
@@ -263,7 +332,7 @@ export class Tunnel extends EventEmitter {
     switch (b.type) {
       case 'data': {
         const realm = this.realms.get(b.realm);
-        if (realm) realm.push(Buffer.from(b.data));
+        if (realm) realm.deliver(Buffer.from(b.data));
         break;
       }
       case 'status': {
