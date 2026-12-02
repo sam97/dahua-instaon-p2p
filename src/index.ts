@@ -1,5 +1,5 @@
 export { openTunnel, Tunnel } from './tunnel.js';
-export type { TunnelOptions, TunnelStats } from './tunnel.js';
+export type { TunnelOptions, TunnelStats, RealmMode } from './tunnel.js';
 export { relayHandshake, DeviceAuthRequired, DeviceAuthFailed, DeviceBusy } from './handshake.js';
 export type { DeviceCredentials, ChannelAuth, ConnectionMode, HandshakeResult } from './handshake.js';
 export { directConnect, requestSign, punchPackets } from './direct.js';

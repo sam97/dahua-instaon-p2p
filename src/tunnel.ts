@@ -34,7 +34,15 @@ export interface TunnelOptions {
    * ~15–20 s) for up to this long (ms). 0 = single attempt. Default 35 s.
    */
   busyRetryMs?: number;
+  /**
+   * 'concurrent' (default): several connections at once over the one session.
+   * 'serial': one at a time, each waiting for the previous one to close.
+   * Concurrent falls back to serial by itself if the device refuses a second connection.
+   */
+  realms?: RealmMode;
 }
+
+export type RealmMode = 'concurrent' | 'serial';
 
 export interface TunnelStats {
   /** Bytes on the wire, IPv4/UDP headers included (what a metered link bills). */
@@ -93,8 +101,9 @@ export class Tunnel extends EventEmitter {
   private realms = new Map<number, Realm>();
   private pendingBinds = new Map<number, (ok: boolean) => void>();
   private pendingDiscs = new Map<number, () => void>();
-  /** Dahua handles one realm at a time: the next bind waits for the previous DISC. */
+  /** In serial mode, the next bind waits for the previous realm's DISC. */
   private gate: Promise<void> = Promise.resolve();
+  private realmMode: RealmMode;
   private closeReason: string | null = null;
 
   private constructor(
@@ -102,8 +111,10 @@ export class Tunnel extends EventEmitter {
     readonly session: PtcpSession,
     readonly handshake: HandshakeResult,
     private log?: Logger,
+    realms: RealmMode = 'concurrent',
   ) {
     super();
+    this.realmMode = realms;
     session.on('body', (b: Body) => this.onBody(b));
     session.on('closed', (reason: string) => this.close(reason));
   }
@@ -122,7 +133,7 @@ export class Tunnel extends EventEmitter {
           channelAuth: opts.channelAuth,
           mode: opts.mode,
         });
-        return new Tunnel(hs.sockets, hs.session, hs, opts.log);
+        return new Tunnel(hs.sockets, hs.session, hs, opts.log, opts.realms);
       } catch (err) {
         sock.close();
         if (!(err instanceof DeviceBusy) || Date.now() + BUSY_RETRY_WAIT_MS > deadline) throw err;
@@ -146,8 +157,27 @@ export class Tunnel extends EventEmitter {
     };
   }
 
+  /** How realms are opened right now (concurrent may have fallen back to serial). */
+  get realmPolicy(): RealmMode {
+    return this.realmMode;
+  }
+
   /** Opens a TCP connection to `port` on the device (default RTSP). */
   connect(port = 554): Promise<Duplex> {
+    if (this.realmMode === 'serial') return this.connectSerial(port);
+    return this.bindRealm(port).catch(err => {
+      if (this.closed || this.realms.size === 0 || this.realmMode === 'serial') throw err;
+      // The device may only take one realm at a time: wait for the open ones, then retry
+      this.log?.(`device refused a concurrent connection (${this.realms.size} open), switching to one at a time`);
+      this.realmMode = 'serial';
+      this.gate = Promise.all([...this.realms.values()].map(r => new Promise<void>(resolve => r.once('close', () => resolve())))).then(
+        () => undefined,
+      );
+      return this.connectSerial(port);
+    });
+  }
+
+  private bindRealm(port: number): Promise<Duplex> {
     const run = async (): Promise<Duplex> => {
       if (this.closed) throw new Error(`tunnel closed (${this.closeReason})`);
       const id = crypto.randomInt(1, 0x7fffffff);
@@ -168,11 +198,15 @@ export class Tunnel extends EventEmitter {
         this.realms.delete(id);
         throw new Error(`device refused or ignored the connection to port ${port}`);
       }
-      this.log?.(`realm ${id.toString(16)} connected to device port ${port}`);
+      this.log?.(`realm ${id.toString(16)} connected to device port ${port} (${this.realms.size} open)`);
       return realm;
     };
-    // Serialize: wait until the previous realm is gone before binding the next
-    const result = this.gate.then(run);
+    return run();
+  }
+
+  private connectSerial(port: number): Promise<Duplex> {
+    // Wait until the previous realm is gone before binding the next
+    const result = this.gate.then(() => this.bindRealm(port));
     this.gate = result.then(
       realm => new Promise<void>(resolve => realm.once('close', () => resolve())),
       () => undefined,
@@ -210,6 +244,7 @@ export class Tunnel extends EventEmitter {
     this.realms.delete(realm.id);
     if (this.closed) return;
     this.session.send(bodies.status(realm.id, 'DISC'));
+    if (this.realmMode !== 'serial') return;
     // Keep the gate closed briefly so the device can release the realm
     const done = new Promise<void>(resolve => {
       const timer = setTimeout(() => {
