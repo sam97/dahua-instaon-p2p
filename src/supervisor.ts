@@ -73,6 +73,7 @@ const isConfigError = (err: unknown) => err instanceof MissingClientCredentials 
  * - 'state' (state, detail?): idle | connecting | ready | backoff | stopped
  * - 'ready' (tunnel), 'down' (reason)
  * - 'stats' (SupervisorStats), when statsIntervalMs is set
+ * - 'notice' (message): warnings from the tunnel (see Tunnel)
  */
 export class Supervisor extends EventEmitter {
   private _state: SupervisorState = 'idle';
@@ -302,6 +303,7 @@ export class Supervisor extends EventEmitter {
     this.authFailingSince = null;
     this.lastError = null;
     tunnel.once('closed', (reason: string) => this.onClosed(tunnel, reason));
+    tunnel.on('notice', (m: string) => this.emit('notice', m));
     this.setState('ready', `${tunnel.stats.mode}, ${tunnel.stats.handshakeMs} ms`);
     this.emit('ready', tunnel);
     if (this.o.keepAlive === 'on-demand') this.armIdleTimer();

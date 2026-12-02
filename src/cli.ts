@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { Command } from 'commander';
 import { openTunnel, TunnelOptions, RealmMode } from './tunnel.js';
 import { Supervisor } from './supervisor.js';
+import { doctor } from './doctor.js';
 import type { ProfileName } from './profiles.js';
 import type { ChannelAuth, ConnectionMode } from './handshake.js';
 import { captureKeyframe, openRtsp, CameraRtspOptions } from './camera.js';
@@ -85,6 +86,16 @@ withConnOptions(program.command('tunnel'))
     });
     process.on('SIGINT', () => tunnel.close('interrupted'));
     process.on('SIGTERM', () => tunnel.close('terminated'));
+  });
+
+withConnOptions(program.command('doctor'))
+  .description('try one connection and print a report that is safe to share in an issue')
+  .argument('<serial>', 'device serial number')
+  .option('-r, --remote <port>', 'device RTSP port', '554')
+  .action(async (serial: string, o: ConnOpts & { remote: string }) => {
+    const { ok, report } = await doctor({ ...tunnelOptions(serial, o), rtspPort: Number(o.remote) });
+    console.log(report);
+    process.exit(ok ? 0 : 1);
   });
 
 interface CamOpts extends ConnOpts {

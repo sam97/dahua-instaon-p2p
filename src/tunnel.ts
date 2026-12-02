@@ -7,7 +7,8 @@ import { EventEmitter } from 'node:events';
 import { DhSocket, Logger } from './dhhttp.js';
 import { ClientCredentials, CloudProfile, ProfileName, resolveProfile } from './profiles.js';
 import { relayHandshake, HandshakeResult, DeviceBusy, DeviceCredentials, ChannelAuth, ConnectionMode } from './handshake.js';
-import { Body, bodies, PtcpSession, PtcpStats } from './ptcp.js';
+import { Body, bodies, BodyType, PtcpSession, PtcpStats } from './ptcp.js';
+import { redact } from './redact.js';
 
 export interface TunnelOptions {
   serial: string;
@@ -124,6 +125,7 @@ class Realm extends Duplex {
   }
 
   _destroy(err: Error | null, cb: (err?: Error | null) => void): void {
+    if (err && /reader too slow/.test(err.message)) this.tunnel.notice(`connection ${this.id.toString(16)}: ${err.message}`);
     this.tunnel.disconnect(this);
     cb(err);
   }
@@ -137,7 +139,14 @@ class Realm extends Duplex {
   }
 }
 
-/** Events: 'closed' (reason) */
+const KNOWN_COMMANDS = new Set<number>([BodyType.SignRequest, BodyType.Sign, BodyType.Auth, BodyType.AuthAck, BodyType.AuthFin]);
+
+/**
+ * Events:
+ * - 'closed' (reason)
+ * - 'notice' (message): things worth a warning in an app's log (an unknown body
+ *   type from the device, falling back to serial realms, a reader too slow)
+ */
 export class Tunnel extends EventEmitter {
   private realms = new Map<number, Realm>();
   private pendingBinds = new Map<number, (ok: boolean) => void>();
@@ -162,7 +171,10 @@ export class Tunnel extends EventEmitter {
     session.on('closed', (reason: string) => this.close(reason));
   }
 
-  static async open(opts: TunnelOptions): Promise<Tunnel> {
+  static async open(options: TunnelOptions): Promise<Tunnel> {
+    // Every log line goes through redact(): credentials, nonces, salts, addresses
+    const raw = options.log;
+    const opts: TunnelOptions = { ...options, log: raw && (m => raw(redact(m))) };
     const profile = resolveProfile(opts.profile, { client: opts.client, server: opts.cloud });
     const deadline = Date.now() + (opts.busyRetryMs ?? BUSY_RETRY_MS);
     for (let attempt = 1; ; attempt++) {
@@ -234,7 +246,7 @@ export class Tunnel extends EventEmitter {
     return this.bindRealm(port).catch(err => {
       if (this.closed || this.realms.size === 0 || this.realmMode === 'serial') throw err;
       // The device may only take one realm at a time: wait for the open ones, then retry
-      this.log?.(`device refused a concurrent connection (${this.realms.size} open), switching to one at a time`);
+      this.notice(`device refused a concurrent connection (${this.realms.size} open), switching to one at a time`);
       this.realmMode = 'serial';
       this.gate = Promise.all([...this.realms.values()].map(r => new Promise<void>(resolve => r.once('close', () => resolve())))).then(
         () => undefined,
@@ -307,6 +319,12 @@ export class Tunnel extends EventEmitter {
     });
   }
 
+  /** Logs and emits something worth a warning. */
+  notice(message: string): void {
+    this.log?.(message);
+    this.emit('notice', message);
+  }
+
   /** Ends a realm on our side (called by the Realm stream). */
   disconnect(realm: Realm): void {
     if (!this.realms.has(realm.id)) return;
@@ -356,7 +374,8 @@ export class Tunnel extends EventEmitter {
         break;
       }
       case 'command':
-        this.log?.(`ptcp command 0x${b.code.toString(16)} (${b.payload.length} B)`);
+        if (KNOWN_COMMANDS.has(b.code)) this.log?.(`ptcp command 0x${b.code.toString(16)} (${b.payload.length} B)`);
+        else this.notice(`unknown PTCP body type 0x${b.code.toString(16).padStart(2, '0')} from the device (${b.raw.length} B)`);
         break;
       default:
         break;

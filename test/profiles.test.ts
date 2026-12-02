@@ -72,3 +72,19 @@ test('redact hides secrets in headers, XML and JSON', () => {
   assert.ok(out.includes('<Identify>1 2</Identify>'));
   assert.ok(out.includes('"body/PubAddr":"1.2.3.4:5"'));
 });
+
+test('doctor fails clearly, without a network call, when the instaon key is missing', async () => {
+  const { doctor } = await import('../src/doctor.js');
+  const saved = { u: process.env.INSTAON_CLIENT_USERNAME, k: process.env.INSTAON_CLIENT_USERKEY };
+  delete process.env.INSTAON_CLIENT_USERNAME;
+  delete process.env.INSTAON_CLIENT_USERKEY;
+  try {
+    const r = await doctor({ serial: '1234567890ABCDEF', profile: 'instaon' });
+    assert.equal(r.ok, false);
+    assert.match(r.report, /needs your cloud client username and key/);
+    assert.ok(!r.report.includes('1234567890ABCDEF'), 'serial is shortened');
+  } finally {
+    if (saved.u !== undefined) process.env.INSTAON_CLIENT_USERNAME = saved.u;
+    if (saved.k !== undefined) process.env.INSTAON_CLIENT_USERKEY = saved.k;
+  }
+});
