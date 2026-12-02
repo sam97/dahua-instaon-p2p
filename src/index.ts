@@ -1,4 +1,6 @@
 export { openTunnel, Tunnel } from './tunnel.js';
+export { Supervisor } from './supervisor.js';
+export type { SupervisorOptions, SupervisorState, SupervisorStats, ListenOptions } from './supervisor.js';
 export type { TunnelOptions, TunnelStats, RealmMode } from './tunnel.js';
 export { relayHandshake, DeviceAuthRequired, DeviceAuthFailed, DeviceBusy } from './handshake.js';
 export type { DeviceCredentials, ChannelAuth, ConnectionMode, HandshakeResult } from './handshake.js';

@@ -365,6 +365,8 @@ export class Tunnel extends EventEmitter {
 
   close(reason = 'closed'): void {
     if (this.closed) return;
+    // Tell the device which connections end, so it frees them now rather than on a timeout
+    if (!this.session.closed) for (const id of this.realms.keys()) this.session.send(bodies.status(id, 'DISC'));
     this.closeReason = reason;
     for (const r of this.realms.values()) r.destroy(new Error(`tunnel closed (${reason})`));
     this.realms.clear();

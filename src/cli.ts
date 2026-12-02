@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { Command } from 'commander';
 import { openTunnel, TunnelOptions, RealmMode } from './tunnel.js';
+import { Supervisor } from './supervisor.js';
 import type { ProfileName } from './profiles.js';
 import type { ChannelAuth, ConnectionMode } from './handshake.js';
 import { captureKeyframe, openRtsp, CameraRtspOptions } from './camera.js';
@@ -55,9 +56,24 @@ withConnOptions(program.command('tunnel'))
   .option('-l, --listen <port>', 'local port', '1554')
   .option('-r, --remote <port>', 'device port', '554')
   .option('--host <host>', 'local bind address', '127.0.0.1')
+  .option('--once', 'exit when the session ends, instead of reconnecting')
   .option('-v, --verbose', 'log the handshake and PTCP events')
-  .action(async (serial: string, o: ConnOpts & { listen: string; remote: string; host: string }) => {
+  .action(async (serial: string, o: ConnOpts & { listen: string; remote: string; host: string; once?: boolean }) => {
     const log = logger(!!o.verbose);
+    if (!o.once) {
+      const sup = new Supervisor({ ...tunnelOptions(serial, o, log), statsIntervalMs: 5000 });
+      sup.on('state', (s: string, detail?: string) => {
+        if (s === 'ready') console.error(`tunnel ready in ${sup.stats.tunnel?.handshakeMs} ms (${sup.stats.tunnel?.mode}): ${o.host}:${o.listen} → ${serial}:${o.remote}`);
+        else console.error(`state ${s}${detail ? `: ${detail}` : ''}`);
+        if (s === 'stopped') process.exit(1);
+      });
+      sup.on('stats', st => console.error(`stats ${JSON.stringify(st.tunnel)}`));
+      await sup.listen({ host: o.host, port: Number(o.listen), targetPort: Number(o.remote) });
+      const quit = () => void sup.stop('interrupted').then(() => process.exit(0));
+      process.on('SIGINT', quit);
+      process.on('SIGTERM', quit);
+      return;
+    }
     const tunnel = await openTunnel(tunnelOptions(serial, o, log));
     await tunnel.listen(Number(o.listen), Number(o.remote), o.host);
     console.error(`tunnel ready in ${tunnel.stats.handshakeMs} ms (${tunnel.stats.mode}): ${o.host}:${o.listen} → ${serial}:${o.remote}`);
