@@ -1,0 +1,8 @@
+# Secret scan settings (CI). Only public values are allowed here.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Public values only: Easy4ip's client identity (shipped by upstream and by every Dahua client) and test fixtures built from fake credentials"
+regexes = ['''cba1b29e32cb17aa46b8ff9e73c7f40b''', '''996103384cdf19179e19243e959bbf8b''']
+paths = ['''test/fixtures/.*\.json''']

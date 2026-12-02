@@ -1,12 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
 import { buildDhRequest } from '../src/dhhttp.js';
 import { MissingClientCredentials, resolveProfile, wsseCreated } from '../src/profiles.js';
 import { redact } from '../src/redact.js';
 
 // Generated from the Python dh-p2p helpers with fake credentials and a fixed nonce and clock.
-const vectors = JSON.parse(fs.readFileSync(new URL('./fixtures/python-vectors.json', import.meta.url), 'utf8'));
+const vectors = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'python-vectors.json'), 'utf8'));
 const client = { username: 'test-client-user', userkey: 'test-client-key' };
 const crlf = (s: string) => s.replace(/\r?\n/g, '\r\n');
 

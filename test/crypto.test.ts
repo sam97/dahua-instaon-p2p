@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
 import { authBlock, decryptDeviceInfo, deviceKey, devAuth, sessionDecrypt, sessionEncrypt } from '../src/crypto.js';
 
 // Generated from the Python dh-p2p helpers with fake credentials and a fixed nonce and clock.
-const v = JSON.parse(fs.readFileSync(new URL('./fixtures/python-vectors.json', import.meta.url), 'utf8'));
+const v = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'python-vectors.json'), 'utf8'));
 const c = v.crypto;
 
 test('device key matches Python get_key', () => {
