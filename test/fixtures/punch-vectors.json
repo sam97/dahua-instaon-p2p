@@ -1,0 +1,14 @@
+{
+  "identify": "0102030405060708",
+  "cookie": "a1b2c3d4",
+  "transId": "000102030405060708090a0b",
+  "pub": [
+    "203.0.113.7",
+    40123
+  ],
+  "local": "192.168.1.50:37777",
+  "replyTransId": "6465666768696a6b6c6d6e6f",
+  "first": "fffeffe7a1b2c3d4000102030405060708090a0b7fd5fff7fefdfcfbfaf9f8f7fffbfff7fffe634434ff8ef8",
+  "second": "fefeffe7a1b2c3d46465666768696a6b6c6d6e6f7fd6fff7fefdfcfbfaf9f8f7fffbfff7fffe9391c0a80132",
+  "auth": "fefefff3a1b2c3d46465666768696a6b6c6d6e6f7fd6fff7fefdfcfbfaf9f8f7fffbfff7fffea8133f57fe37"
+}

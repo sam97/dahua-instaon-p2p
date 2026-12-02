@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { Command } from 'commander';
 import { openTunnel, TunnelOptions } from './tunnel.js';
 import type { ProfileName } from './profiles.js';
-import type { ChannelAuth } from './handshake.js';
+import type { ChannelAuth, ConnectionMode } from './handshake.js';
 import { captureKeyframe, openRtsp, CameraRtspOptions } from './camera.js';
 import type { VideoFrame } from './rtsp.js';
 
@@ -14,6 +14,7 @@ program.name('dahua-instaon-p2p').description('Dahua P2P tunnel (Easy4ip, InstaO
 interface ConnOpts {
   profile: string;
   channelAuth: string;
+  mode: string;
   busyRetry: string;
   user?: string;
   pass?: string;
@@ -25,6 +26,7 @@ const withConnOptions = (c: Command) =>
   c
     .option('--profile <name>', 'cloud the device is registered with: easy4ip or instaon (instaon reads INSTAON_CLIENT_USERNAME / INSTAON_CLIENT_USERKEY)', 'easy4ip')
     .option('--channel-auth <when>', 'authenticate the channel with the device login: auto (after a 403), always or never', 'auto')
+    .option('--mode <mode>', 'relay (through the cloud), direct (hole punch) or auto (direct, then relay)', 'relay')
     .option('--busy-retry <seconds>', 'keep retrying this long while the device is busy with another relay session', '35')
     .option('-u, --user <user>', 'device user (or DAHUA_P2P_USER; default admin)')
     .option('-p, --pass <pass>', 'device password (better: DAHUA_P2P_PASS, since arguments are visible to other users)');
@@ -36,6 +38,7 @@ const tunnelOptions = (serial: string, o: ConnOpts, log?: (m: string) => void): 
   serial,
   profile: o.profile as ProfileName,
   channelAuth: o.channelAuth as ChannelAuth,
+  mode: o.mode as ConnectionMode,
   busyRetryMs: Number(o.busyRetry) * 1000,
   auth: devicePass(o) !== undefined ? { username: deviceUser(o), password: devicePass(o)! } : undefined,
   log,
@@ -54,7 +57,7 @@ withConnOptions(program.command('tunnel'))
     const log = logger(!!o.verbose);
     const tunnel = await openTunnel(tunnelOptions(serial, o, log));
     await tunnel.listen(Number(o.listen), Number(o.remote), o.host);
-    console.error(`tunnel ready in ${tunnel.stats.handshakeMs} ms: ${o.host}:${o.listen} → ${serial}:${o.remote}`);
+    console.error(`tunnel ready in ${tunnel.stats.handshakeMs} ms (${tunnel.stats.mode}): ${o.host}:${o.listen} → ${serial}:${o.remote}`);
     const timer = setInterval(() => console.error(`stats ${JSON.stringify(tunnel.stats)}`), 5000);
     tunnel.on('closed', reason => {
       clearInterval(timer);

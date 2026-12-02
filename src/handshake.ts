@@ -15,6 +15,7 @@ import crypto from 'node:crypto';
 import { DhSocket, Endpoint, Logger, resolveEndpoint } from './dhhttp.js';
 import { authBlock, channelNonce, decryptDeviceInfo, deviceKey, DeviceInfo, sessionDecrypt, sessionEncrypt } from './crypto.js';
 import { bodies, PtcpSession } from './ptcp.js';
+import { Datagrams, directConnect, requestSign } from './direct.js';
 
 export interface HandshakeResult {
   peer: Endpoint;
@@ -25,7 +26,18 @@ export interface HandshakeResult {
   timings: Record<string, number>;
   /** Whether the channel was authenticated with the device login. */
   authenticated: boolean;
+  /** How PTCP reaches the device: straight to it, or through the relay agent. */
+  mode: 'direct' | 'relay';
+  /** Every socket the session uses (close them all, add them all up for stats). */
+  sockets: DhSocket[];
 }
+
+/**
+ * 'relay': through the cloud's relay agent (works behind any NAT, uses the vendor's bandwidth).
+ * 'direct': hole punch to the device; video flows straight between us and it.
+ * 'auto': direct, falling back to the relay if the punch fails.
+ */
+export type ConnectionMode = 'relay' | 'direct' | 'auto';
 
 /** Device login, used for channel authentication. */
 export interface DeviceCredentials {
@@ -95,9 +107,31 @@ export async function relayHandshake(
     cloud?: string;
     auth?: DeviceCredentials;
     channelAuth?: ChannelAuth;
+    mode?: ConnectionMode;
   } = {},
 ): Promise<HandshakeResult> {
+  const mode = opts.mode ?? 'relay';
+  if (mode === 'relay') return negotiate(sock, sock, serial, opts, mode);
+  // Direct mode advertises a socket of its own as our LocalAddr: the device punches to it
+  const dsock = new DhSocket(opts.log, sock.profile);
+  await dsock.bind();
+  try {
+    return await negotiate(sock, dsock, serial, opts, mode);
+  } catch (err) {
+    dsock.close();
+    throw err;
+  }
+}
+
+async function negotiate(
+  sock: DhSocket,
+  dsock: DhSocket,
+  serial: string,
+  opts: Parameters<typeof relayHandshake>[2] & {},
+  mode: ConnectionMode,
+): Promise<HandshakeResult> {
   const log = opts.log;
+  const rx = dsock !== sock ? new Datagrams(dsock) : undefined;
   const t0 = Date.now();
   const timings: Record<string, number> = {};
   const mark = (k: string) => (timings[k] = Date.now() - t0);
@@ -127,10 +161,10 @@ export async function relayHandshake(
   if (channelAuth === 'always' && !opts.auth) throw new DeviceAuthRequired('channelAuth is "always"');
   const randsalt = info?.randsalt ?? '';
   const cid = crypto.randomBytes(8);
-  const localAddr = `127.0.0.1:${sock.localPort}`;
+  const localAddr = `127.0.0.1:${dsock.localPort}`;
   let creds = channelAuth === 'always' ? opts.auth : undefined;
   let req = channelRequest(localAddr, cid, randsalt, creds);
-  let channelCseq = sock.request(main, `/device/${serial}/p2p-channel`, req.body);
+  let channelCseq = dsock.request(main, `/device/${serial}/p2p-channel`, req.body);
 
   const relay = await resolveEndpoint(relayAddr);
   const agentRes = await sock.call(relay, '/relay/agent');
@@ -141,13 +175,13 @@ export async function relayHandshake(
   await sock.call(agent, `/relay/start/${token}`, '<body><Client>:0</Client></body>');
   mark('agent');
 
-  let channel = await sock.readFinal(main, opts.timeoutMs ?? 8000, [channelCseq]);
+  let channel = await dsock.readFinal(main, opts.timeoutMs ?? 8000, [channelCseq]);
   if (channel.code === 403 && !creds && channelAuth === 'auto' && opts.auth) {
     log?.(`p2p-channel: ${errorDetail(channel)}, retrying with channel authentication`);
     creds = opts.auth;
     req = channelRequest(localAddr, cid, randsalt, creds);
-    channelCseq = sock.request(main, `/device/${serial}/p2p-channel`, req.body);
-    channel = await sock.readFinal(main, opts.timeoutMs ?? 8000, [channelCseq]);
+    channelCseq = dsock.request(main, `/device/${serial}/p2p-channel`, req.body);
+    channel = await dsock.readFinal(main, opts.timeoutMs ?? 8000, [channelCseq]);
   }
   if (channel.code === 403) throw creds ? new DeviceAuthFailed(errorDetail(channel)) : new DeviceAuthRequired(errorDetail(channel));
   if (channel.code >= 300) throw new Error(`p2p-channel: ${errorDetail(channel)}`);
@@ -187,7 +221,42 @@ export async function relayHandshake(
     session.send(bodies.sync());
   });
   mark('sync');
-  log?.(`relay handshake done in ${timings.sync} ms via agent ${agentAddr}`);
+  const authenticated = !!creds;
 
-  return { peer: agent, session, info, device, timings, authenticated: !!creds };
+  if (mode !== 'relay') {
+    try {
+      const sign = await requestSign(session, opts.timeoutMs ?? 8000, log);
+      mark('sign');
+      if (!device.pubAddr || !device.localAddr) throw new Error('the cloud gave no device address for a direct connection');
+      session.heartbeats = false;
+      const direct = await directConnect({
+        sock: dsock,
+        rx,
+        identify: cid,
+        pubAddr: device.pubAddr,
+        localAddr: device.localAddr,
+        sign,
+        authenticated,
+        windowMs: sock.profile.handshakeWindowMs,
+        log,
+      });
+      mark('direct');
+      // The agent session only served to get the sign
+      sock.onOther = null;
+      session.close('direct session established');
+      log?.(`direct handshake done in ${timings.direct} ms`);
+      return { peer: direct.peer, session: direct.session, info, device, timings, authenticated, mode: 'direct', sockets: [sock, dsock] };
+    } catch (err) {
+      if (mode === 'direct') {
+        session.close('direct handshake failed');
+        throw err;
+      }
+      log?.(`direct connection failed (${(err as Error).message}), using the relay`);
+      session.heartbeats = true;
+      dsock.close();
+    }
+  }
+
+  log?.(`relay handshake done in ${Date.now() - t0} ms via agent ${agentAddr}`);
+  return { peer: agent, session, info, device, timings, authenticated, mode: 'relay', sockets: [sock] };
 }

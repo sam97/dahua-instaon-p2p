@@ -1,7 +1,8 @@
 export { openTunnel, Tunnel } from './tunnel.js';
 export type { TunnelOptions, TunnelStats } from './tunnel.js';
 export { relayHandshake, DeviceAuthRequired, DeviceAuthFailed, DeviceBusy } from './handshake.js';
-export type { DeviceCredentials, ChannelAuth, HandshakeResult } from './handshake.js';
+export type { DeviceCredentials, ChannelAuth, ConnectionMode, HandshakeResult } from './handshake.js';
+export { directConnect, requestSign, punchPackets } from './direct.js';
 export { PtcpSession, encodePacket, decodePacket, parseBody, bodies, BodyType, seqAfter } from './ptcp.js';
 export type { Body, PtcpPacket, PtcpStats } from './ptcp.js';
 export { DhSocket, EASY4IP, parseDhResponse, parseXmlFlat, buildDhRequest } from './dhhttp.js';

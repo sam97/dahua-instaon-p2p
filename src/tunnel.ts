@@ -6,13 +6,17 @@ import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { DhSocket, Logger } from './dhhttp.js';
 import { ClientCredentials, CloudProfile, ProfileName, resolveProfile } from './profiles.js';
-import { relayHandshake, HandshakeResult, DeviceBusy, DeviceCredentials, ChannelAuth } from './handshake.js';
+import { relayHandshake, HandshakeResult, DeviceBusy, DeviceCredentials, ChannelAuth, ConnectionMode } from './handshake.js';
 import { Body, bodies, PtcpSession, PtcpStats } from './ptcp.js';
 
 export interface TunnelOptions {
   serial: string;
-  /** Only 'relay' is implemented; it is what works behind 4G / CGNAT. */
-  mode?: 'relay';
+  /**
+   * 'relay' (default): through the cloud relay, works behind 4G / CGNAT.
+   * 'direct': hole punch, video flows straight from the device.
+   * 'auto': direct, falling back to the relay.
+   */
+  mode?: ConnectionMode;
   /** Cloud the device is registered with (default easy4ip: Dahua, Intelbras Mibo, Imou). */
   profile?: ProfileName | CloudProfile;
   /** Client identity for the cloud (required for instaon; or INSTAON_CLIENT_USERNAME / INSTAON_CLIENT_USERKEY). */
@@ -38,6 +42,7 @@ export interface TunnelStats {
   udpBytesOut: number;
   ptcp: PtcpStats;
   handshakeMs: number;
+  mode: 'direct' | 'relay';
 }
 
 const BIND_TIMEOUT_MS = 8000;
@@ -93,7 +98,7 @@ export class Tunnel extends EventEmitter {
   private closeReason: string | null = null;
 
   private constructor(
-    private sock: DhSocket,
+    private sockets: DhSocket[],
     readonly session: PtcpSession,
     readonly handshake: HandshakeResult,
     private log?: Logger,
@@ -115,8 +120,9 @@ export class Tunnel extends EventEmitter {
           timeoutMs: opts.timeoutMs,
           auth: opts.auth,
           channelAuth: opts.channelAuth,
+          mode: opts.mode,
         });
-        return new Tunnel(sock, hs.session, hs, opts.log);
+        return new Tunnel(hs.sockets, hs.session, hs, opts.log);
       } catch (err) {
         sock.close();
         if (!(err instanceof DeviceBusy) || Date.now() + BUSY_RETRY_WAIT_MS > deadline) throw err;
@@ -132,10 +138,11 @@ export class Tunnel extends EventEmitter {
 
   get stats(): TunnelStats {
     return {
-      udpBytesIn: this.sock.bytesIn,
-      udpBytesOut: this.sock.bytesOut,
+      udpBytesIn: this.sockets.reduce((n, s) => n + s.bytesIn, 0),
+      udpBytesOut: this.sockets.reduce((n, s) => n + s.bytesOut, 0),
       ptcp: { ...this.session.stats },
-      handshakeMs: this.handshake.timings.sync ?? 0,
+      handshakeMs: this.handshake.timings.direct ?? this.handshake.timings.sync ?? 0,
+      mode: this.handshake.mode,
     };
   }
 
@@ -261,7 +268,7 @@ export class Tunnel extends EventEmitter {
     this.pendingBinds.clear();
     // Let the device know, best effort, then drop the socket
     if (!this.session.closed) this.session.close(reason);
-    setTimeout(() => this.sock.close(), 50).unref?.();
+    setTimeout(() => this.sockets.forEach(s => s.close()), 50).unref?.();
     this.emit('closed', reason);
   }
 }
