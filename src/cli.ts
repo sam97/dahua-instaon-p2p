@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { Command } from 'commander';
 import { openTunnel, TunnelOptions } from './tunnel.js';
 import type { ProfileName } from './profiles.js';
+import type { ChannelAuth } from './handshake.js';
 import { captureKeyframe, openRtsp, CameraRtspOptions } from './camera.js';
 import type { VideoFrame } from './rtsp.js';
 
@@ -12,16 +13,31 @@ program.name('dahua-instaon-p2p').description('Dahua P2P tunnel (Easy4ip, InstaO
 
 interface ConnOpts {
   profile: string;
+  channelAuth: string;
+  busyRetry: string;
+  user?: string;
+  pass?: string;
   verbose?: boolean;
 }
 
 /** Options shared by every command that opens a tunnel. */
 const withConnOptions = (c: Command) =>
-  c.option('--profile <name>', 'cloud the device is registered with: easy4ip or instaon (instaon reads INSTAON_CLIENT_USERNAME / INSTAON_CLIENT_USERKEY)', 'easy4ip');
+  c
+    .option('--profile <name>', 'cloud the device is registered with: easy4ip or instaon (instaon reads INSTAON_CLIENT_USERNAME / INSTAON_CLIENT_USERKEY)', 'easy4ip')
+    .option('--channel-auth <when>', 'authenticate the channel with the device login: auto (after a 403), always or never', 'auto')
+    .option('--busy-retry <seconds>', 'keep retrying this long while the device is busy with another relay session', '35')
+    .option('-u, --user <user>', 'device user (or DAHUA_P2P_USER; default admin)')
+    .option('-p, --pass <pass>', 'device password (better: DAHUA_P2P_PASS, since arguments are visible to other users)');
+
+const deviceUser = (o: ConnOpts) => o.user ?? process.env.DAHUA_P2P_USER ?? 'admin';
+const devicePass = (o: ConnOpts) => o.pass ?? process.env.DAHUA_P2P_PASS;
 
 const tunnelOptions = (serial: string, o: ConnOpts, log?: (m: string) => void): TunnelOptions => ({
   serial,
   profile: o.profile as ProfileName,
+  channelAuth: o.channelAuth as ChannelAuth,
+  busyRetryMs: Number(o.busyRetry) * 1000,
+  auth: devicePass(o) !== undefined ? { username: deviceUser(o), password: devicePass(o)! } : undefined,
   log,
 });
 
@@ -50,8 +66,6 @@ withConnOptions(program.command('tunnel'))
   });
 
 interface CamOpts extends ConnOpts {
-  user?: string;
-  pass?: string;
   channel: string;
   subtype: string;
   path?: string;
@@ -59,8 +73,8 @@ interface CamOpts extends ConnOpts {
 }
 
 const camOptions = (o: CamOpts, log?: (m: string) => void): CameraRtspOptions => ({
-  user: o.user ?? process.env.DAHUA_P2P_USER ?? 'admin',
-  pass: o.pass ?? process.env.DAHUA_P2P_PASS,
+  user: deviceUser(o),
+  pass: devicePass(o),
   channel: Number(o.channel),
   subtype: Number(o.subtype),
   path: o.path,
@@ -70,8 +84,6 @@ const camOptions = (o: CamOpts, log?: (m: string) => void): CameraRtspOptions =>
 const withCamOptions = (c: Command) =>
   withConnOptions(c)
     .argument('<serial>', 'device serial number')
-    .option('-u, --user <user>', 'device user (or DAHUA_P2P_USER; default admin)')
-    .option('-p, --pass <pass>', 'device password (better: DAHUA_P2P_PASS, since arguments are visible to other users)')
     .option('-c, --channel <n>', 'channel', '1')
     .option('-s, --subtype <n>', 'stream: 0 main, 1 sub', '1')
     .option('--path <path>', 'custom RTSP path (overrides channel/subtype)')

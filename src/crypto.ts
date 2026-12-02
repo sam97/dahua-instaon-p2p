@@ -33,24 +33,49 @@ export function deviceKey(user: string, pass: string, randsalt = ''): Buffer {
   return Buffer.from(crypto.createHash('md5').update(`${user}:Login to ${randsalt}:${pass}`).digest('hex').toUpperCase());
 }
 
-function sessionCipher(key: Buffer, nonce: number) {
+function sessionCipher(key: Buffer, nonce: number | string) {
   const dk = crypto.pbkdf2Sync(key, Buffer.from(String(nonce)), 20000, 32, 'sha256');
   return crypto.createCipheriv('aes-256-ofb', dk, SESSION_IV);
 }
 
 /** Encrypts a value (e.g. LocalAddr) for an authenticated channel request. */
-export function sessionEncrypt(key: Buffer, nonce: number, data: string): string {
+export function sessionEncrypt(key: Buffer, nonce: number | string, data: string): string {
   const c = sessionCipher(key, nonce);
   return Buffer.concat([c.update(data, 'utf8'), c.final()]).toString('base64');
 }
 
 /** OFB is symmetric: decrypting is encrypting again. */
-export function sessionDecrypt(key: Buffer, nonce: number, data: string): string {
+export function sessionDecrypt(key: Buffer, nonce: number | string, data: string): string {
   const c = sessionCipher(key, nonce);
   return Buffer.concat([c.update(Buffer.from(data, 'base64')), c.final()]).toString('utf8');
 }
 
 /** DevAuth of an authenticated channel request. */
-export function devAuth(key: Buffer, nonce: number, createDate: number, payload = ''): string {
+export function devAuth(key: Buffer, nonce: number | string, createDate: number, payload = ''): string {
   return crypto.createHmac('sha256', key).update(`${nonce}${createDate}${payload}`).digest('base64');
+}
+
+/** A random 31-bit nonce for an authenticated channel request. */
+export function channelNonce(): number {
+  return crypto.randomInt(0, 2 ** 31);
+}
+
+/**
+ * The authentication elements of p2p-channel and relay-channel requests.
+ * `RandSalt` is left out when the device reports no salt (it expects the element absent).
+ */
+export function authBlock(
+  user: string,
+  key: Buffer,
+  nonce: number | string,
+  randsalt = '',
+  payload = '',
+  createDate = Math.floor(Date.now() / 1000),
+): string {
+  const auth = crypto.createHmac('sha256', key).update(`${nonce}${createDate}${payload}`).digest('base64');
+  return (
+    `<CreateDate>${createDate}</CreateDate><DevAuth>${auth}</DevAuth><Nonce>${nonce}</Nonce>` +
+    (randsalt ? `<RandSalt>${randsalt}</RandSalt>` : '') +
+    `<UserName>${user}</UserName>`
+  );
 }

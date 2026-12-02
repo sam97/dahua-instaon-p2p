@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { DhSocket, Logger } from './dhhttp.js';
 import { ClientCredentials, CloudProfile, ProfileName, resolveProfile } from './profiles.js';
-import { relayHandshake, HandshakeResult, DeviceBusy } from './handshake.js';
+import { relayHandshake, HandshakeResult, DeviceBusy, DeviceCredentials, ChannelAuth } from './handshake.js';
 import { Body, bodies, PtcpSession, PtcpStats } from './ptcp.js';
 
 export interface TunnelOptions {
@@ -19,6 +19,10 @@ export interface TunnelOptions {
   client?: ClientCredentials;
   /** Overrides the profile's main server ("host:port"). */
   cloud?: string;
+  /** Device login, for devices that need channel authentication. */
+  auth?: DeviceCredentials;
+  /** When to authenticate the channel (default 'auto': after a 403, if `auth` is given). */
+  channelAuth?: ChannelAuth;
   log?: Logger;
   timeoutMs?: number;
   /**
@@ -106,7 +110,12 @@ export class Tunnel extends EventEmitter {
       const sock = new DhSocket(opts.log, profile);
       await sock.bind();
       try {
-        const hs = await relayHandshake(sock, opts.serial, { log: opts.log, timeoutMs: opts.timeoutMs });
+        const hs = await relayHandshake(sock, opts.serial, {
+          log: opts.log,
+          timeoutMs: opts.timeoutMs,
+          auth: opts.auth,
+          channelAuth: opts.channelAuth,
+        });
         return new Tunnel(sock, hs.session, hs, opts.log);
       } catch (err) {
         sock.close();

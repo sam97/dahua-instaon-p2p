@@ -8,9 +8,12 @@
 //   agent  /relay/start/{token}
 //   main   /device/{SN}/relay-channel        (device is told to join the agent)
 //   agent  PTCP SYNC ⇄ device SYNC           → the agent now forwards our PTCP to the device
+//
+// Devices that need channel authentication (e.g. CP Plus on InstaOn) answer
+// p2p-channel with 403 unless it carries DevAuth, derived from the device login.
 import crypto from 'node:crypto';
 import { DhSocket, Endpoint, Logger, resolveEndpoint } from './dhhttp.js';
-import { decryptDeviceInfo, DeviceInfo } from './crypto.js';
+import { authBlock, channelNonce, decryptDeviceInfo, deviceKey, DeviceInfo, sessionDecrypt, sessionEncrypt } from './crypto.js';
 import { bodies, PtcpSession } from './ptcp.js';
 
 export interface HandshakeResult {
@@ -20,13 +23,55 @@ export interface HandshakeResult {
   /** Device addresses as reported by the cloud (for diagnostics / direct mode). */
   device: { localAddr?: string; pubAddr?: string };
   timings: Record<string, number>;
+  /** Whether the channel was authenticated with the device login. */
+  authenticated: boolean;
 }
 
+/** Device login, used for channel authentication. */
+export interface DeviceCredentials {
+  username: string;
+  password: string;
+}
+
+/**
+ * 'auto': try without, and retry with the device login after a 403 (if given).
+ * 'always': authenticate from the start (saves a round trip on devices that need it).
+ * 'never': don't authenticate.
+ */
+export type ChannelAuth = 'auto' | 'always' | 'never';
+
 export class DeviceAuthRequired extends Error {
-  constructor() {
-    super('device requires channel authentication (not supported yet)');
+  constructor(detail = '') {
+    super(`device requires channel authentication: please pass the device username and password${detail ? ` (${detail})` : ''}`);
   }
 }
+
+/** The device rejected our channel authentication (wrong login, or a salt mismatch). */
+export class DeviceAuthFailed extends Error {
+  constructor(detail: string) {
+    super(`device rejected the channel authentication: please check the device username and password (${detail})`);
+  }
+}
+
+/** Builds p2p-channel bodies, with or without authentication. */
+function channelRequest(localAddr: string, cid: Buffer, randsalt: string, creds?: DeviceCredentials) {
+  const identify = `<Identify>${[...cid].map(b => b.toString(16)).join(' ')}</Identify>`;
+  if (!creds) {
+    return { body: `<body>${identify}<IpEncrpt>true</IpEncrpt><LocalAddr>${localAddr}</LocalAddr><version>5.0.0</version></body>` };
+  }
+  const key = deviceKey(creds.username, creds.password, randsalt);
+  const nonce = channelNonce();
+  const enc = sessionEncrypt(key, nonce, localAddr);
+  return {
+    key,
+    body:
+      `<body>${authBlock(creds.username, key, nonce, randsalt, enc)}${identify}` +
+      `<IpEncrptV2>true</IpEncrptV2><LocalAddr>${enc}</LocalAddr><version>5.0.0</version></body>`,
+  };
+}
+
+const errorDetail = (res: { code: number; status: string; body: Record<string, string> }) =>
+  `${res.code} ${res.status}${res.body['body/Error'] ? ` ${res.body['body/Error']}` : ''}`;
 
 /**
  * The relay agent never confirmed that the device joined. Devices take one relay
@@ -43,7 +88,14 @@ export class DeviceBusy extends Error {
 export async function relayHandshake(
   sock: DhSocket,
   serial: string,
-  opts: { log?: Logger; timeoutMs?: number; joinTimeoutMs?: number; cloud?: string } = {},
+  opts: {
+    log?: Logger;
+    timeoutMs?: number;
+    joinTimeoutMs?: number;
+    cloud?: string;
+    auth?: DeviceCredentials;
+    channelAuth?: ChannelAuth;
+  } = {},
 ): Promise<HandshakeResult> {
   const log = opts.log;
   const t0 = Date.now();
@@ -71,13 +123,14 @@ export async function relayHandshake(
   }
   mark('p2psrv');
 
+  const channelAuth = opts.channelAuth ?? 'auto';
+  if (channelAuth === 'always' && !opts.auth) throw new DeviceAuthRequired('channelAuth is "always"');
+  const randsalt = info?.randsalt ?? '';
   const cid = crypto.randomBytes(8);
-  const channelCseq = sock.request(
-    main,
-    `/device/${serial}/p2p-channel`,
-    `<body><Identify>${[...cid].map(b => b.toString(16)).join(' ')}</Identify><IpEncrpt>true</IpEncrpt>` +
-      `<LocalAddr>127.0.0.1:${sock.localPort}</LocalAddr><version>5.0.0</version></body>`,
-  );
+  const localAddr = `127.0.0.1:${sock.localPort}`;
+  let creds = channelAuth === 'always' ? opts.auth : undefined;
+  let req = channelRequest(localAddr, cid, randsalt, creds);
+  let channelCseq = sock.request(main, `/device/${serial}/p2p-channel`, req.body);
 
   const relay = await resolveEndpoint(relayAddr);
   const agentRes = await sock.call(relay, '/relay/agent');
@@ -88,13 +141,26 @@ export async function relayHandshake(
   await sock.call(agent, `/relay/start/${token}`, '<body><Client>:0</Client></body>');
   mark('agent');
 
-  const channel = await sock.readFinal(main, opts.timeoutMs ?? 8000, [channelCseq]);
-  if (channel.code === 403) throw new DeviceAuthRequired();
-  if (channel.code >= 300) throw new Error(`p2p-channel: ${channel.code} ${channel.status}`);
-  const device = { localAddr: channel.body['body/LocalAddr'], pubAddr: channel.body['body/PubAddr'] };
+  let channel = await sock.readFinal(main, opts.timeoutMs ?? 8000, [channelCseq]);
+  if (channel.code === 403 && !creds && channelAuth === 'auto' && opts.auth) {
+    log?.(`p2p-channel: ${errorDetail(channel)}, retrying with channel authentication`);
+    creds = opts.auth;
+    req = channelRequest(localAddr, cid, randsalt, creds);
+    channelCseq = sock.request(main, `/device/${serial}/p2p-channel`, req.body);
+    channel = await sock.readFinal(main, opts.timeoutMs ?? 8000, [channelCseq]);
+  }
+  if (channel.code === 403) throw creds ? new DeviceAuthFailed(errorDetail(channel)) : new DeviceAuthRequired(errorDetail(channel));
+  if (channel.code >= 300) throw new Error(`p2p-channel: ${errorDetail(channel)}`);
+  const deviceNonce = channel.body['body/Nonce'];
+  let deviceLocal = channel.body['body/LocalAddr'];
+  if (creds && req.key && deviceLocal && deviceNonce) {
+    deviceLocal = sessionDecrypt(req.key, deviceNonce, deviceLocal);
+  }
+  const device = { localAddr: deviceLocal, pubAddr: channel.body['body/PubAddr'] };
   mark('channel');
 
-  sock.request(main, `/device/${serial}/relay-channel`, `<body><agentAddr>${agentAddr}</agentAddr></body>`);
+  const relayAuth = creds && req.key ? authBlock(creds.username, req.key, deviceNonce ?? '', randsalt) : '';
+  sock.request(main, `/device/${serial}/relay-channel`, `<body>${relayAuth}<agentAddr>${agentAddr}</agentAddr></body>`);
   // The agent confirms the device joined within ~100 ms, or never (device busy)
   await sock.readFinal(agent, opts.joinTimeoutMs ?? 3000).catch(() => {
     throw new DeviceBusy();
@@ -123,5 +189,5 @@ export async function relayHandshake(
   mark('sync');
   log?.(`relay handshake done in ${timings.sync} ms via agent ${agentAddr}`);
 
-  return { peer: agent, session, info, device, timings };
+  return { peer: agent, session, info, device, timings, authenticated: !!creds };
 }
