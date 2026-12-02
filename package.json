@@ -1,29 +1,35 @@
 {
-  "name": "dahua-p2p",
-  "version": "1.0.0",
-  "description": "Dahua/Intelbras (Easy4ip, Mibo Smart) P2P tunnel and RTSP client for Node.js",
+  "name": "dahua-instaon-p2p",
+  "version": "0.1.0",
+  "description": "Dahua P2P tunnel and RTSP client for Node.js: Easy4ip (Dahua, Intelbras Mibo, Imou) and InstaOn (CP Plus), relay or direct, with channel authentication. A fork of dahua-p2p.",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "bin": {
-    "dahua-p2p": "dist/cli.js"
+    "dahua-instaon-p2p": "dist/cli.js"
   },
-  "author": "Luan (ludufre) Freitas",
+  "author": "Abdul Haseeb",
+  "contributors": [
+    "Luan Freitas (ludufre) (https://github.com/ludufre)"
+  ],
+  "homepage": "https://github.com/sam97/dahua-instaon-p2p#readme",
   "bugs": {
-    "url": "https://github.com/ludufre/dahua-p2p/issues"
+    "url": "https://github.com/sam97/dahua-instaon-p2p/issues"
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/ludufre/dahua-p2p.git"
+    "url": "git+https://github.com/sam97/dahua-instaon-p2p.git"
   },
   "scripts": {
     "build": "tsc",
     "dev": "tsx src/cli.ts",
     "start": "node dist/cli.js",
     "test": "tsx --test test/*.test.ts",
-    "typecheck": "tsc -p tsconfig.test.json"
+    "typecheck": "tsc -p tsconfig.test.json",
+    "prepack": "tsc"
   },
   "files": [
-    "dist"
+    "dist",
+    "!dist/**/*.map"
   ],
   "keywords": [
     "dahua",
@@ -33,9 +39,18 @@
     "p2p",
     "ptcp",
     "rtsp",
-    "camera"
+    "camera",
+    "instaon",
+    "cp plus",
+    "cpplus",
+    "dvr",
+    "nvr",
+    "hevc"
   ],
   "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
   "dependencies": {
     "commander": "^13.1.0"
   },
@@ -43,8 +58,5 @@
     "@types/node": "^22.0.0",
     "tsx": "^4.19.0",
     "typescript": "^5.7.0"
-  },
-  "engines": {
-    "node": ">=22"
   }
 }
