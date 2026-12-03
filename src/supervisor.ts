@@ -12,9 +12,9 @@
 import net from 'node:net';
 import { Duplex } from 'node:stream';
 import { EventEmitter } from 'node:events';
-import { openTunnel, Tunnel, TunnelOptions, TunnelStats } from './tunnel.js';
-import { DeviceAuthFailed, DeviceAuthRequired } from './handshake.js';
-import { MissingClientCredentials } from './profiles.js';
+import { openTunnel, Tunnel, TunnelOptions, TunnelStats } from './transport/tunnel.js';
+import { DeviceAuthFailed, DeviceAuthRequired } from './transport/handshake.js';
+import { MissingClientCredentials } from './protocol/profiles.js';
 
 export type SupervisorState = 'idle' | 'connecting' | 'ready' | 'backoff' | 'stopped';
 

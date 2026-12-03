@@ -11,10 +11,10 @@
 import fs from 'node:fs';
 import { Command } from 'commander';
 import { Supervisor } from '../src/supervisor.js';
-import { openRtsp, captureKeyframe } from '../src/camera.js';
-import type { RtspClient, VideoFrame } from '../src/rtsp.js';
-import type { ProfileName } from '../src/profiles.js';
-import type { ConnectionMode } from '../src/handshake.js';
+import { openRtsp, captureKeyframe } from '../src/media/camera.js';
+import type { RtspClient, VideoFrame } from '../src/media/rtsp.js';
+import type { ProfileName } from '../src/protocol/profiles.js';
+import type { ConnectionMode } from '../src/transport/handshake.js';
 
 const program = new Command()
   .argument('<serial>')

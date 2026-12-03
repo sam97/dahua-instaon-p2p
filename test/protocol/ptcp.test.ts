@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { bodies, Body, decodePacket, encodePacket, parseBody, PtcpSession, seqAfter } from '../src/ptcp.js';
+import { bodies, Body, decodePacket, encodePacket, parseBody, PtcpSession, seqAfter } from '../../src/protocol/ptcp.js';
 
 /** Two sessions joined by a link that loses, duplicates and reorders datagrams. */
 function lossyPair(o: { loss: number; dup: number; maxDelayMs: number; seed?: number }) {

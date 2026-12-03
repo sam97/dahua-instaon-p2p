@@ -2,10 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
 import { Supervisor, SupervisorState } from '../src/supervisor.js';
-import { Tunnel } from '../src/tunnel.js';
-import { DeviceAuthFailed } from '../src/handshake.js';
-import { MissingClientCredentials } from '../src/profiles.js';
-import { FakeDevice, linkedSessions, until } from './fake-device.js';
+import { Tunnel } from '../src/transport/tunnel.js';
+import { DeviceAuthFailed } from '../src/transport/handshake.js';
+import { MissingClientCredentials } from '../src/protocol/profiles.js';
+import { FakeDevice, linkedSessions, until } from './helpers/fake-device.js';
 
 /** An `open` that hands out tunnels to fresh fake devices, and remembers them. */
 function fakeCloud(script: (attempt: number) => 'ok' | Error | 'hang' = () => 'ok') {

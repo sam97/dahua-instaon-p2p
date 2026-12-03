@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import dgram from 'node:dgram';
-import { DhSocket } from '../src/dhhttp.js';
-import { punchPackets, directConnect, Datagrams } from '../src/direct.js';
-import { bodies, BodyType, decodePacket, encodePacket, parseBody } from '../src/ptcp.js';
+import { DhSocket } from '../../src/protocol/dhhttp.js';
+import { punchPackets, directConnect, Datagrams } from '../../src/transport/direct.js';
+import { bodies, BodyType, decodePacket, encodePacket, parseBody } from '../../src/protocol/ptcp.js';
 
 // Built with the same expressions as the Python dh-p2p tunnel (main.py), fixed inputs.
-const v = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'punch-vectors.json'), 'utf8'));
+const v = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'fixtures', 'punch-vectors.json'), 'utf8'));
 const hex = (s: string) => Buffer.from(s, 'hex');
 
 test('hole-punch packets match the Python tunnel byte for byte', () => {

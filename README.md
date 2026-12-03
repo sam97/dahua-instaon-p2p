@@ -125,6 +125,21 @@ So please **keep one tunnel per device** and reuse it: RTSP sessions and photos 
 - **Stalls that look like protocol bugs:** a saturated Wi-Fi link or uplink can starve the session. Please check the link before anything else.
 - **Please run `doctor`** and attach its output when opening an issue.
 
+## Source layout
+
+Lower layers never import from higher ones.
+
+| Folder | Layer | Files |
+|---|---|---|
+| `src/protocol/` | Wire formats: DH-HTTP, PTCP, crypto, cloud profiles, log redaction | `dhhttp`, `ptcp`, `crypto`, `profiles`, `redact` |
+| `src/transport/` | Getting a session up and carrying TCP over it: relay and direct handshakes, realms | `handshake`, `direct`, `tunnel` |
+| `src/media/` | RTSP over a tunnel: RTP depacketizing, frames, keyframes | `rtsp`, `camera` |
+| `src/` | Public API and the high-level `Supervisor` | `index`, `supervisor` |
+| `src/cli/` | The `dahua-instaon-p2p` command and `doctor` | `main`, `doctor` |
+
+`test/` mirrors `src/`, with `test/helpers/` (a fake device) and `test/fixtures/` (reference vectors).
+`tools/` holds the long-run soak test.
+
 ## Tests
 
 ```bash

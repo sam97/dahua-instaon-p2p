@@ -4,17 +4,16 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { openTunnel, TunnelOptions } from './tunnel.js';
-import { resolveProfile } from './profiles.js';
+import { openTunnel, TunnelOptions } from '../transport/tunnel.js';
+import { resolveProfile } from '../protocol/profiles.js';
 
 function version(): string {
-  for (const rel of ['../package.json', '../../package.json']) {
-    try {
-      const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, rel), 'utf8'));
-      if (pkg.name) return `${pkg.name} ${pkg.version}`;
-    } catch {
-      /* try the next one */
-    }
+  // src/cli/ under tsx and dist/cli/ when built: the package root is two levels up.
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'package.json'), 'utf8'));
+    if (pkg.name) return `${pkg.name} ${pkg.version}`;
+  } catch {
+    /* fall through */
   }
   return 'unknown version';
 }

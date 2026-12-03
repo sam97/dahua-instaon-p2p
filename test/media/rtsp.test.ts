@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Depacketizer, parseSdpVideo, VideoFrame } from '../src/rtsp.js';
+import { Depacketizer, parseSdpVideo, VideoFrame } from '../../src/media/rtsp.js';
 
 // SDP as served by the Intelbras iM4-C sub stream (trimmed)
 const SDP = [

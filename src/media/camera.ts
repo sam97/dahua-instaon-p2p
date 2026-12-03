@@ -1,6 +1,6 @@
 // High-level helpers: live video and single keyframes through a tunnel.
 import { RtspClient, RtspOptions, VideoFrame } from './rtsp.js';
-import type { Tunnel } from './tunnel.js';
+import type { Tunnel } from '../transport/tunnel.js';
 
 export interface CameraRtspOptions extends Omit<RtspOptions, 'url'> {
   /** Path + query on the device, default the Dahua sub stream of channel 1. */

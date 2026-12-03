@@ -1,7 +1,7 @@
 // A fake Dahua device for tests: a PTCP peer that accepts realm binds and streams
 // data, linked to a tunnel's session by an in-memory "network" that can lose,
 // duplicate and reorder datagrams.
-import { Body, bodies, PtcpSession } from '../src/ptcp.js';
+import { Body, bodies, PtcpSession } from '../../src/protocol/ptcp.js';
 
 export interface LinkOptions {
   loss?: number;

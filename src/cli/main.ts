@@ -2,13 +2,13 @@
 import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { Command } from 'commander';
-import { openTunnel, TunnelOptions, RealmMode } from './tunnel.js';
-import { Supervisor } from './supervisor.js';
+import { openTunnel, TunnelOptions, RealmMode } from '../transport/tunnel.js';
+import { Supervisor } from '../supervisor.js';
 import { doctor } from './doctor.js';
-import type { ProfileName } from './profiles.js';
-import type { ChannelAuth, ConnectionMode } from './handshake.js';
-import { captureKeyframe, openRtsp, CameraRtspOptions } from './camera.js';
-import type { VideoFrame } from './rtsp.js';
+import type { ProfileName } from '../protocol/profiles.js';
+import type { ChannelAuth, ConnectionMode } from '../transport/handshake.js';
+import { captureKeyframe, openRtsp, CameraRtspOptions } from '../media/camera.js';
+import type { VideoFrame } from '../media/rtsp.js';
 
 const program = new Command();
 program.name('dahua-instaon-p2p').description('Dahua P2P tunnel (Easy4ip, InstaOn / CP Plus)');

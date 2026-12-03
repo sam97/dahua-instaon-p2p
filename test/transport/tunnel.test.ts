@@ -2,8 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
 import { Duplex } from 'node:stream';
-import { Tunnel } from '../src/tunnel.js';
-import { FakeDevice, linkedSessions, payload, until } from './fake-device.js';
+import { Tunnel } from '../../src/transport/tunnel.js';
+import { FakeDevice, linkedSessions, payload, until } from '../helpers/fake-device.js';
 
 const realmId = (d: Duplex) => (d as unknown as { id: number }).id;
 

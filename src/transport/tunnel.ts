@@ -4,11 +4,11 @@ import { Duplex } from 'node:stream';
 import net from 'node:net';
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { DhSocket, Logger } from './dhhttp.js';
-import { ClientCredentials, CloudProfile, ProfileName, resolveProfile } from './profiles.js';
+import { DhSocket, Logger } from '../protocol/dhhttp.js';
+import { ClientCredentials, CloudProfile, ProfileName, resolveProfile } from '../protocol/profiles.js';
 import { relayHandshake, HandshakeResult, DeviceBusy, DeviceCredentials, ChannelAuth, ConnectionMode } from './handshake.js';
-import { Body, bodies, BodyType, PtcpSession, PtcpStats } from './ptcp.js';
-import { redact } from './redact.js';
+import { Body, bodies, BodyType, PtcpSession, PtcpStats } from '../protocol/ptcp.js';
+import { redact } from '../protocol/redact.js';
 
 export interface TunnelOptions {
   serial: string;

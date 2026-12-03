@@ -5,7 +5,7 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "bin": {
-    "dahua-instaon-p2p": "dist/cli.js"
+    "dahua-instaon-p2p": "dist/cli/main.js"
   },
   "author": "Abdul Haseeb",
   "contributors": [
@@ -21,9 +21,9 @@
   },
   "scripts": {
     "build": "tsc",
-    "dev": "tsx src/cli.ts",
-    "start": "node dist/cli.js",
-    "test": "tsx --test test/*.test.ts",
+    "dev": "tsx src/cli/main.ts",
+    "start": "node dist/cli/main.js",
+    "test": "tsx --test 'test/**/*.test.ts'",
     "typecheck": "tsc -p tsconfig.test.json",
     "prepack": "tsc"
   },

@@ -11,8 +11,8 @@
 // From then on video flows directly between us and the device, with no cloud.
 // Ported from the Python dh-p2p tunnel (main.py) and khoanguyen-3fc/dh-p2p (dh.rs).
 import crypto from 'node:crypto';
-import { DhSocket, Endpoint, Logger, resolveEndpoint } from './dhhttp.js';
-import { Body, BodyType, bodies, PtcpSession } from './ptcp.js';
+import { DhSocket, Endpoint, Logger, resolveEndpoint } from '../protocol/dhhttp.js';
+import { Body, BodyType, bodies, PtcpSession } from '../protocol/ptcp.js';
 
 const invert = (b: Buffer) => Buffer.from(b.map(x => 0xff - x));
 

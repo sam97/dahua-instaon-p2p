@@ -2,12 +2,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { buildDhRequest } from '../src/dhhttp.js';
-import { MissingClientCredentials, resolveProfile, wsseCreated } from '../src/profiles.js';
-import { redact } from '../src/redact.js';
+import { buildDhRequest } from '../../src/protocol/dhhttp.js';
+import { MissingClientCredentials, resolveProfile, wsseCreated } from '../../src/protocol/profiles.js';
+import { redact } from '../../src/protocol/redact.js';
 
 // Generated from the Python dh-p2p helpers with fake credentials and a fixed nonce and clock.
-const vectors = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'python-vectors.json'), 'utf8'));
+const vectors = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'fixtures', 'python-vectors.json'), 'utf8'));
 const client = { username: 'test-client-user', userkey: 'test-client-key' };
 const crlf = (s: string) => s.replace(/\r?\n/g, '\r\n');
 
@@ -75,7 +75,7 @@ test('redact hides secrets in headers, XML and JSON', () => {
 });
 
 test('doctor fails clearly, without a network call, when the instaon key is missing', async () => {
-  const { doctor } = await import('../src/doctor.js');
+  const { doctor } = await import('../../src/cli/doctor.js');
   const saved = { u: process.env.INSTAON_CLIENT_USERNAME, k: process.env.INSTAON_CLIENT_USERKEY };
   delete process.env.INSTAON_CLIENT_USERNAME;
   delete process.env.INSTAON_CLIENT_USERKEY;

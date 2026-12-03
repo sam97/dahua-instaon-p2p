@@ -12,9 +12,9 @@
 // Devices that need channel authentication (e.g. CP Plus on InstaOn) answer
 // p2p-channel with 403 unless it carries DevAuth, derived from the device login.
 import crypto from 'node:crypto';
-import { DhSocket, Endpoint, Logger, resolveEndpoint } from './dhhttp.js';
-import { authBlock, channelNonce, decryptDeviceInfo, deviceKey, DeviceInfo, sessionDecrypt, sessionEncrypt } from './crypto.js';
-import { bodies, PtcpSession } from './ptcp.js';
+import { DhSocket, Endpoint, Logger, resolveEndpoint } from '../protocol/dhhttp.js';
+import { authBlock, channelNonce, decryptDeviceInfo, deviceKey, DeviceInfo, sessionDecrypt, sessionEncrypt } from '../protocol/crypto.js';
+import { bodies, PtcpSession } from '../protocol/ptcp.js';
 import { Datagrams, directConnect, requestSign } from './direct.js';
 
 export interface HandshakeResult {
