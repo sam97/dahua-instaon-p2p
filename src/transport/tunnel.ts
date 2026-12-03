@@ -139,7 +139,7 @@ class Realm extends Duplex {
   }
 }
 
-const KNOWN_COMMANDS = new Set<number>([BodyType.SignRequest, BodyType.Sign, BodyType.Auth, BodyType.AuthAck, BodyType.AuthFin]);
+const KNOWN_COMMANDS = new Set<number>([BodyType.OutOfBand, BodyType.SignRequest, BodyType.Sign, BodyType.Auth, BodyType.AuthAck, BodyType.AuthFin]);
 
 /**
  * Events:

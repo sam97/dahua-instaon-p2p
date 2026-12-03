@@ -5,7 +5,8 @@
 // `sent` is the byte offset of this datagram's body in the sender's stream and
 // `recv` is the cumulative acknowledgement of the other direction — the same
 // roles as TCP's seq/ack. Every non-empty body (sync, data, status, heartbeat…)
-// consumes offset space; an empty body is a pure ACK.
+// consumes offset space; an empty body is a pure ACK. The one exception is the
+// out-of-band 0x0a message (see `input`).
 //
 // Through the Easy4ip relay datagrams get lost and reordered, so the receiver
 // only advances `recv` over contiguous bytes, parks early datagrams until the gap
@@ -20,6 +21,8 @@ export const BodyType = {
   Bind: 0x11,
   Status: 0x12,
   Heartbeat: 0x13,
+  /** Out of band: takes no offset space. Meaning unknown (see `PtcpSession.input`). */
+  OutOfBand: 0x0a,
   SignRequest: 0x17,
   Sign: 0x18,
   Auth: 0x19,
@@ -197,6 +200,8 @@ export interface PtcpStats {
   bytesIn: number;
   /** Times the peer's 32-bit stream offset wrapped around. */
   recvWraps: number;
+  /** Out-of-band 0x0a messages received (kept out of the stream). */
+  outOfBandIn: number;
 }
 
 /**
@@ -223,7 +228,7 @@ export class PtcpSession extends EventEmitter {
   private lastAckProgressAt = Date.now();
   private closedReason: string | null = null;
 
-  readonly stats: PtcpStats = { datagramsIn: 0, datagramsOut: 0, retransmitsOut: 0, duplicatesIn: 0, outOfOrderIn: 0, gapsFilled: 0, partialOverlaps: 0, bytesIn: 0, recvWraps: 0 };
+  readonly stats: PtcpStats = { datagramsIn: 0, datagramsOut: 0, retransmitsOut: 0, duplicatesIn: 0, outOfOrderIn: 0, gapsFilled: 0, partialOverlaps: 0, bytesIn: 0, recvWraps: 0, outOfBandIn: 0 };
   heartbeats = true;
 
   private readonly o: Required<Omit<PtcpSessionOptions, 'log'>> & Pick<PtcpSessionOptions, 'log'>;
@@ -325,6 +330,18 @@ export class PtcpSession extends EventEmitter {
     this.lastPeerLmid = p.lmid;
     this.onPeerAck(p.recv);
     if (p.body.length === 0) return true;
+
+    // 0x0a: a short message (11 B so far) that CP Plus DVRs send now and then as a
+    // connection closes. It takes no offset space: the device's next datagram reuses
+    // the same `sent`. Counting it would put us ahead of the device and make us read
+    // its next body from the middle. So it is handed over on its own, outside the
+    // stream. A datagram that continues a body split across datagrams is stream
+    // data, whatever its first byte.
+    if (p.body[0] === BodyType.OutOfBand && !(p.sent === this.rcvNext && this.pending.length)) {
+      this.stats.outOfBandIn++;
+      this.emit('body', parseBody(p.body));
+      return true;
+    }
 
     const len = p.body.length;
     if (p.sent === this.rcvNext) {

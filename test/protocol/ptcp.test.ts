@@ -219,7 +219,55 @@ test('a body that cannot be delimited closes the session loudly', () => {
   const x = bodies.data(1, Buffer.alloc(20));
   feed(0, x);
   // A retransmission whose new bytes start with a command: its length is unknown here
-  feed(10, Buffer.concat([x.subarray(10), bodies.command(0x0a), Buffer.from('??')]));
-  assert.match(reason, /unparseable PTCP stream \(body type 0xa/);
+  feed(10, Buffer.concat([x.subarray(10), bodies.command(0x0c), Buffer.from('??')]));
+  assert.match(reason, /unparseable PTCP stream \(body type 0xc/);
   assert.equal(s.closed, true);
+});
+
+// ------------------------------------------------------------------ out-of-band 0x0a
+
+// As captured from a CP Plus DVR (2026-12-03): a sub stream's TEARDOWN went out, the
+// device sent this 11 B message, then the realm's DISC at the same offset.
+const OOB = Buffer.from('0a0008a418000000007901', 'hex');
+
+test('an out-of-band 0x0a message takes no offset space', () => {
+  const { s, got, feed } = receiver();
+  const x = bodies.data(5, crypto.randomBytes(100));
+  const disc = bodies.status(5, 'DISC');
+  feed(0, x);
+  feed(x.length, OOB);
+  feed(x.length, disc); // the device reuses the offset
+  assert.equal(s.closed, false);
+  assert.deepEqual(got.map(b => b.type), ['data', 'command', 'status']);
+  assert.equal((got[1] as { code: number }).code, 0x0a);
+  assert.equal((got[2] as { status: string }).status, 'DISC');
+  assert.equal(s.received, x.length + disc.length);
+  assert.equal(s.stats.outOfBandIn, 1);
+  assert.equal(s.stats.partialOverlaps, 0);
+  s.close();
+});
+
+test('an out-of-band message ahead of a gap is not parked in the stream', () => {
+  const { s, got, feed } = receiver();
+  const x = bodies.data(5, crypto.randomBytes(50));
+  const y = bodies.data(5, crypto.randomBytes(60));
+  feed(x.length, OOB); // arrives before x
+  feed(x.length, y);
+  feed(0, x);
+  assert.equal(s.closed, false);
+  assert.deepEqual(dataOf(got), [x, y].map(b => b.subarray(12).toString('hex')));
+  assert.equal(s.received, x.length + y.length);
+  s.close();
+});
+
+test('a split body whose continuation starts with 0x0a is still stream data', () => {
+  const { s, got, feed } = receiver();
+  const payload = crypto.randomBytes(100);
+  payload[38] = 0x0a; // the byte that will start the second datagram
+  const x = bodies.data(5, payload);
+  feed(0, x.subarray(0, 50));
+  feed(50, x.subarray(50));
+  assert.deepEqual(dataOf(got), [payload.toString('hex')]);
+  assert.equal(s.stats.outOfBandIn, 0);
+  s.close();
 });
