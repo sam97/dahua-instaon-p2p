@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **Faster return after a network outage.** While attempts fail because the network itself is down
+  (DNS lookups failing, network unreachable), the `Supervisor` retries at least every 60 s
+  (`networkRetrySeconds`) instead of backing off to 5 minutes. Other failures back off as before.
+
 ## 0.1.0 (2026-12-05)
 
 First release as `dahua-instaon-p2p`, a fork of [ludufre/dahua-p2p](https://github.com/ludufre/dahua-p2p)

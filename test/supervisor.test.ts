@@ -47,6 +47,29 @@ test('reconnects after the device goes silent', async () => {
   assert.equal(sup.state, 'stopped');
 });
 
+test('retries at least every networkRetrySeconds while the network is down', async () => {
+  const dnsDown = () => Object.assign(new Error('getaddrinfo EAI_AGAIN cloud.example.com'), { code: 'EAI_AGAIN' });
+  const cloud = fakeCloud(n => (n < 4 ? dnsDown() : 'ok'));
+  const sup = new Supervisor({ ...base, backoffSeconds: [0.05, 30, 300], networkRetrySeconds: 0.1, open: cloud.open });
+  const details: string[] = [];
+  sup.on('state', (s: SupervisorState, d?: string) => s === 'backoff' && details.push(d ?? ''));
+  sup.start();
+  assert.ok(await sup.waitReady(3000), 'back within a second, not after the 30 s and 300 s steps');
+  assert.deepEqual(details.map(d => /retrying in ([\d.]+) s/.exec(d)?.[1]), ['0.05', '0.1', '0.1']);
+  await sup.stop();
+});
+
+test('other failures still back off fully', async () => {
+  const cloud = fakeCloud(n => (n < 3 ? new Error('timeout waiting for 1.2.3.4:8800') : 'ok'));
+  const sup = new Supervisor({ ...base, backoffSeconds: [0.05, 0.3], networkRetrySeconds: 0.01, open: cloud.open });
+  const details: string[] = [];
+  sup.on('state', (s: SupervisorState, d?: string) => s === 'backoff' && details.push(d ?? ''));
+  sup.start();
+  assert.ok(await sup.waitReady(3000));
+  assert.deepEqual(details.map(d => /retrying in ([\d.]+) s/.exec(d)?.[1]), ['0.05', '0.3']);
+  await sup.stop();
+});
+
 test('backs off further after each failed attempt', async () => {
   const cloud = fakeCloud(n => (n < 4 ? new Error('cloud timeout') : 'ok'));
   const sup = new Supervisor({ ...base, open: cloud.open });

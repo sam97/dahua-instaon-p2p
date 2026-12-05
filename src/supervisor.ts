@@ -1,6 +1,7 @@
 // Supervisor: keeps a tunnel to one device up for as long as it is wanted.
 //
-// - Reconnects with backoff (5 → 10 → 30 → 60 → 300 s, back to 5 s after 10 min healthy).
+// - Reconnects with backoff (5 → 10 → 30 → 60 → 300 s, back to 5 s after 10 min healthy),
+//   but at most every 60 s while the network itself is down, so it's back soon after the network.
 //   Devices allow only a few P2P sessions and keep a dead one for ~90 s, so
 //   reconnecting quickly in a loop would lock everyone out, other apps included.
 // - A readiness deadline for each attempt.
@@ -25,6 +26,11 @@ export interface SupervisorOptions extends TunnelOptions {
   idleCloseMs?: number;
   /** Delays between attempts (s). Default 5, 10, 30, 60, 300. */
   backoffSeconds?: number[];
+  /**
+   * While attempts fail because the network is down (DNS lookups failing, network
+   * unreachable), retry at least this often (s), whatever the backoff has reached. Default 60.
+   */
+  networkRetrySeconds?: number;
   /** A session up this long resets the backoff (ms). Default 10 min. */
   healthyResetMs?: number;
   /** Each attempt must be ready within this long (ms). Default 60 s. */
@@ -66,6 +72,11 @@ const DEFAULT_BACKOFF = [5, 10, 30, 60, 300];
 
 const isAuthError = (err: unknown) =>
   err instanceof DeviceAuthFailed || (err as { code?: number })?.code === 401 || /unauthori[sz]ed/i.test(String((err as Error)?.message));
+const NETWORK_CODES = new Set(['EAI_AGAIN', 'ENOTFOUND', 'ENETUNREACH', 'EHOSTUNREACH', 'ENETDOWN', 'EADDRNOTAVAIL']);
+/** The network itself is down (rather than the cloud or the device refusing). */
+const isNetworkError = (err: unknown) =>
+  NETWORK_CODES.has((err as NodeJS.ErrnoException)?.code ?? '') ||
+  /\b(EAI_AGAIN|ENOTFOUND|ENETUNREACH|EHOSTUNREACH|ENETDOWN|EADDRNOTAVAIL)\b/.test((err as Error)?.message ?? '');
 const isConfigError = (err: unknown) => err instanceof MissingClientCredentials || err instanceof DeviceAuthRequired;
 
 /**
@@ -81,6 +92,8 @@ export class Supervisor extends EventEmitter {
   private started = false;
   private stopping = false;
   private backoffIndex = 0;
+  /** The last attempt failed because the network is down. */
+  private networkDown = false;
   private retryTimer: NodeJS.Timeout | null = null;
   private idleTimer: NodeJS.Timeout | null = null;
   private statsTimer: NodeJS.Timeout | null = null;
@@ -313,6 +326,7 @@ export class Supervisor extends EventEmitter {
   private fail(err: unknown, mayStop = true): boolean {
     this.failedAttempts++;
     this.lastError = (err as Error)?.message ?? String(err);
+    this.networkDown = isNetworkError(err);
     if (!mayStop) return true;
     if (isConfigError(err)) {
       void this.stop(this.lastError);
@@ -345,6 +359,7 @@ export class Supervisor extends EventEmitter {
       return;
     }
     this.lastError = reason;
+    this.networkDown = false;
     this.scheduleRetry(healthyFor);
   }
 
@@ -356,7 +371,8 @@ export class Supervisor extends EventEmitter {
     }
     const steps = this.o.backoffSeconds ?? DEFAULT_BACKOFF;
     if (healthyFor >= (this.o.healthyResetMs ?? 600_000)) this.backoffIndex = 0;
-    const delay = steps[Math.min(this.backoffIndex, steps.length - 1)];
+    let delay = steps[Math.min(this.backoffIndex, steps.length - 1)];
+    if (this.networkDown) delay = Math.min(delay, this.o.networkRetrySeconds ?? 60);
     this.backoffIndex = Math.min(this.backoffIndex + 1, steps.length - 1);
     this.setState('backoff', `${this.lastError ?? 'disconnected'}; retrying in ${delay} s`);
     this.retryTimer = setTimeout(() => void this.run(), delay * 1000);
