@@ -1,4 +1,5 @@
 // High-level helpers: live video and single keyframes through a tunnel.
+import type { AudioTrack } from './audio.js';
 import { RtspClient, RtspOptions, VideoFrame } from './rtsp.js';
 import type { Tunnel } from '../transport/tunnel.js';
 
@@ -41,7 +42,7 @@ const SETTLE_MS = 500;
 export async function captureKeyframe(
   tunnel: Tunnel,
   o: CameraRtspOptions & { timeoutMs?: number },
-): Promise<{ frame: VideoFrame; bytes: number; ms: number }> {
+): Promise<{ frame: VideoFrame; bytes: number; ms: number; audio: AudioTrack | null }> {
   const before = tunnelBytes(tunnel);
   const t0 = Date.now();
   const client = await openRtsp(tunnel, o);
@@ -61,7 +62,7 @@ export async function captureKeyframe(
     const ms = Date.now() - t0;
     await client.close();
     await new Promise(r => setTimeout(r, SETTLE_MS));
-    return { frame, bytes: tunnelBytes(tunnel) - before, ms };
+    return { frame, bytes: tunnelBytes(tunnel) - before, ms, audio: client.offeredAudio };
   } finally {
     void client.close();
   }

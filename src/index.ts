@@ -15,5 +15,7 @@ export { decryptDeviceInfo, deviceKey, sessionEncrypt, sessionDecrypt, devAuth, 
 export type { DeviceInfo } from './protocol/crypto.js';
 export { RtspClient, Depacketizer, parseSdpVideo } from './media/rtsp.js';
 export type { VideoFrame, Codec, RtspOptions } from './media/rtsp.js';
+export { AudioDepacketizer, parseSdpAudio, parseAudioSpecificConfig, adtsFrame } from './media/audio.js';
+export type { AudioFrame, AudioTrack, AudioCodec, AacLayout, AudioSpecificConfig } from './media/audio.js';
 export { openRtsp, captureKeyframe, dahuaRtspUrl, tunnelBytes } from './media/camera.js';
 export type { CameraRtspOptions } from './media/camera.js';

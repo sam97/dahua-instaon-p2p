@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Audio in the RTSP client.** With `audio: true`, `RtspClient` and `openRtsp` also set up the
+  stream's audio track and emit `audio` events (`AudioFrame`). G.711, G.726 and L16 come through as
+  the RTP payload; AAC (MPEG4-GENERIC) is split into raw access units, fragmented ones reassembled,
+  and `adtsFrame` turns one into a playable ADTS frame. A device that refuses the audio track still
+  plays video. Audio stays off by default. The `tunnel` port always passed audio through.
+- **`RtspClient.offeredAudio`**, and `audio` in `captureKeyframe`'s result: the audio track the
+  stream offers (or null), read from its SDP whether or not audio is played. Handy to show which
+  cameras have a microphone.
+- **`soak --audio` / `--audio-out <file>`** to check whether a stream carries audio, and save it.
+
+### Changed
+
+- The RTSP client reads the interleaved channel the device confirms in its `SETUP` reply, instead
+  of assuming channel 0.
+
 ## 0.1.1 (2026-12-05)
 
 ### Changed

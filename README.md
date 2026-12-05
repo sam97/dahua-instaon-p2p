@@ -27,7 +27,8 @@ This is a fork of [ludufre/dahua-p2p](https://github.com/ludufre/dahua-p2p). It 
 - **A reliable PTCP layer:** retransmission, reordering, duplicate detection, 32-bit wrap-around and byte-level reassembly of re-segmented retransmissions.
 - **Back-pressure:** a reader that can't keep up only loses its own connection (past 8 MB by default), never the session.
 - **Supervisor:** reconnects with backoff, a readiness deadline, keep-alive `always` or `on-demand`, and a local port that stays open across reconnects.
-- **RTSP client:** Digest auth, video track, H.264/H.265 RTP depacketized into Annex B access units, and keyframe capture.
+- **RTSP client:** Digest auth, video track, H.264/H.265 RTP depacketized into Annex B access units, and keyframe capture. Audio on request (`audio: true`): G.711, G.726 and L16 as sent, AAC split into access units, with `adtsFrame` to make them playable.
+- **Through the tunnel port, everything:** `tunnel` and `listen()` pass RTSP through untouched, so ffmpeg, go2rtc or an NVR gets the audio track too.
 - **Diagnostics:** secrets are hidden in every log line, and `doctor` prints a report you can share in an issue.
 
 Pure Node.js and TypeScript, with no native dependencies. Node 22 or later.
@@ -63,6 +64,9 @@ dahua-instaon-p2p snapshot <SERIAL> -n 10 -i 5 -o photo.jpg
 
 # Stability test: live video for 10 minutes, fails on a 5 s stall
 dahua-instaon-p2p soak <SERIAL> -m 10
+
+# Is there audio? Count its frames for a minute and save it (AAC as .aac, G.711 A-law as raw: ffplay -f alaw -ar 8000 sound.raw)
+dahua-instaon-p2p soak <SERIAL> -m 1 -s 0 --audio-out sound.aac
 ```
 
 Common options: `--profile easy4ip|instaon`, `--mode relay|direct|auto`, `--channel-auth auto|always|never`, `--realms concurrent|serial`, and `-v` for a (redacted) protocol log.
@@ -89,6 +93,11 @@ const port = await dvr.listen({ host: '127.0.0.1', port: 0, targetPort: 554 });
 const tunnel = await openTunnel({ serial: '<SERIAL>' });
 const rtsp = await openRtsp(tunnel, { user: 'admin', pass: '…', channel: 1, subtype: 1 });
 rtsp.on('frame', f => console.log(f.codec, f.keyframe, f.data.length));
+
+// Audio too, if the stream has it (enable it per stream in the device's encode settings)
+const live = await openRtsp(tunnel, { user: 'admin', pass: '…', channel: 1, subtype: 0, audio: true });
+console.log(live.audioTrack); // { codec: 'aac' | 'pcma' | 'pcmu' | ..., sampleRate, channels, config? } or null
+live.on('audio', a => console.log(a.codec, a.timestamp, a.data.length));
 const { frame, bytes } = await captureKeyframe(tunnel, { user: 'admin', pass: '…' });
 console.log(tunnel.stats); // udpBytesIn/Out, PTCP counters, mode
 tunnel.close();

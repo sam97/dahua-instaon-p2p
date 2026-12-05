@@ -1,9 +1,10 @@
 // Minimal RTSP client over any byte stream (a tunnel realm, or a plain TCP socket).
-// Video only, RTP interleaved over the same connection, H.264 / H.265 depacketized
-// into Annex B access units — the shape the Vizor decoders already consume.
+// RTP interleaved over the same connection: H.264 / H.265 video depacketized into Annex B
+// access units — the shape the Vizor decoders already consume — and, on request, the audio track.
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import type { Duplex } from 'node:stream';
+import { AudioDepacketizer, AudioTrack, parseSdpAudio } from './audio.js';
 
 export type Codec = 'h264' | 'h265';
 
@@ -23,6 +24,11 @@ export interface RtspOptions {
   pass?: string;
   log?: (msg: string) => void;
   timeoutMs?: number;
+  /**
+   * Also set up the audio track, if the SDP has one, and emit 'audio' events. Off by default.
+   * A device that refuses the audio SETUP still plays video.
+   */
+  audio?: boolean;
 }
 
 interface RtspResponse {
@@ -186,7 +192,17 @@ export class Depacketizer {
   }
 }
 
-/** Events: 'frame' (VideoFrame), 'close' (error?) */
+/** The track's URL: absolute, relative to the Content-Base, or the base itself. */
+function controlUrl(base: string, control: string): string {
+  if (/^rtsp:\/\//i.test(control)) return control;
+  return control && control !== '*' ? base.replace(/\/?$/, '/') + control : base;
+}
+
+/** The RTP channel the device confirmed in its Transport header, or the one asked for. */
+const interleavedChannel = (transport: string | undefined, asked: number) =>
+  Number(/interleaved=(\d+)/.exec(transport || '')?.[1] ?? asked);
+
+/** Events: 'frame' (VideoFrame), 'audio' (AudioFrame, with `audio: true`), 'close' (error?) */
 export class RtspClient extends EventEmitter {
   private buf: Buffer = Buffer.alloc(0);
   private cseq = 0;
@@ -195,8 +211,15 @@ export class RtspClient extends EventEmitter {
   private session = '';
   private keepalive: NodeJS.Timeout | null = null;
   private depacketizer: Depacketizer | null = null;
+  private videoChannel = 0;
+  private audioDepacketizer: AudioDepacketizer | null = null;
+  private audioChannel = -1;
   private closed = false;
   track: VideoTrack | null = null;
+  /** The audio track being played: null unless `audio` was asked for and the device has one. */
+  audioTrack: AudioTrack | null = null;
+  /** The audio track the stream's SDP offers, whether or not it is played (null: no audio). */
+  offeredAudio: AudioTrack | null = null;
   bytesIn = 0;
 
   constructor(
@@ -209,21 +232,19 @@ export class RtspClient extends EventEmitter {
     stream.on('error', err => this.finish(err));
   }
 
-  /** DESCRIBE → SETUP (video, interleaved) → PLAY. Frames start flowing right after. */
+  /** DESCRIBE → SETUP (video, then audio if asked for; interleaved) → PLAY. Frames start flowing right after. */
   async start(): Promise<VideoTrack> {
     const desc = await this.request('DESCRIBE', this.o.url, { Accept: 'application/sdp' });
     const track = parseSdpVideo(desc.body);
     if (!track) throw new Error('no H.264/H.265 video track in the SDP');
     this.track = track;
+    this.offeredAudio = parseSdpAudio(desc.body);
     const base = desc.headers['content-base'] || desc.headers['content-location'] || this.o.url;
-    const controlUrl = /^rtsp:\/\//i.test(track.control)
-      ? track.control
-      : track.control && track.control !== '*'
-        ? base.replace(/\/?$/, '/') + track.control
-        : base;
-    const setup = await this.request('SETUP', controlUrl, { Transport: 'RTP/AVP/TCP;unicast;interleaved=0-1' });
+    const setup = await this.request('SETUP', controlUrl(base, track.control), { Transport: 'RTP/AVP/TCP;unicast;interleaved=0-1' });
     this.session = (setup.headers.session || '').split(';')[0];
+    this.videoChannel = interleavedChannel(setup.headers.transport, 0);
     const timeout = Number(/timeout=(\d+)/.exec(setup.headers.session || '')?.[1] || 60);
+    if (this.o.audio) await this.setupAudio(desc.body, base);
     this.depacketizer = new Depacketizer(track, f => this.emit('frame', f));
     await this.request('PLAY', base, { Range: 'npt=0.000-' });
     this.keepalive = setInterval(() => {
@@ -231,6 +252,20 @@ export class RtspClient extends EventEmitter {
     }, Math.max(10, timeout / 2) * 1000);
     this.keepalive.unref?.();
     return track;
+  }
+
+  private async setupAudio(sdp: string, base: string): Promise<void> {
+    const audio = parseSdpAudio(sdp);
+    if (!audio) return void this.o.log?.('rtsp: no audio track in the SDP (is audio enabled for this stream on the device?)');
+    try {
+      const res = await this.request('SETUP', controlUrl(base, audio.control), { Transport: 'RTP/AVP/TCP;unicast;interleaved=2-3' });
+      this.audioChannel = interleavedChannel(res.headers.transport, 2);
+      this.audioTrack = audio;
+      this.audioDepacketizer = new AudioDepacketizer(audio, f => this.emit('audio', f));
+    } catch (err) {
+      if (this.closed) throw err;
+      this.o.log?.(`rtsp: audio SETUP failed, playing video only: ${(err as Error).message}`);
+    }
   }
 
   /** TEARDOWN (best effort) and close the connection; resolves once it is closed. */
@@ -333,7 +368,8 @@ export class RtspClient extends EventEmitter {
         const channel = this.buf[1];
         const packet = this.buf.subarray(4, 4 + len);
         this.buf = this.buf.subarray(4 + len);
-        if (channel === 0) this.depacketizer?.push(packet);
+        if (channel === this.videoChannel) this.depacketizer?.push(packet);
+        else if (channel === this.audioChannel) this.audioDepacketizer?.push(packet);
         continue;
       }
       const headEnd = this.buf.indexOf('\r\n\r\n');

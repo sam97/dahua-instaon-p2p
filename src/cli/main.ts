@@ -9,6 +9,7 @@ import type { ProfileName } from '../protocol/profiles.js';
 import type { ChannelAuth, ConnectionMode } from '../transport/handshake.js';
 import { captureKeyframe, openRtsp, CameraRtspOptions } from '../media/camera.js';
 import type { VideoFrame } from '../media/rtsp.js';
+import { adtsFrame, AudioFrame } from '../media/audio.js';
 
 const program = new Command();
 program.name('dahua-instaon-p2p').description('Dahua P2P tunnel (Easy4ip, InstaOn / CP Plus)');
@@ -103,6 +104,7 @@ interface CamOpts extends ConnOpts {
   subtype: string;
   path?: string;
   verbose?: boolean;
+  audio?: boolean;
 }
 
 const camOptions = (o: CamOpts, log?: (m: string) => void): CameraRtspOptions => ({
@@ -111,6 +113,7 @@ const camOptions = (o: CamOpts, log?: (m: string) => void): CameraRtspOptions =>
   channel: Number(o.channel),
   subtype: Number(o.subtype),
   path: o.path,
+  audio: o.audio,
   log,
 });
 
@@ -159,10 +162,23 @@ withCamOptions(program.command('snapshot').description('take photos (first keyfr
 
 withCamOptions(program.command('soak').description('stream live video and report frame rate / stalls'))
   .option('-m, --minutes <n>', 'duration', '5')
-  .action(async (serial: string, o: CamOpts & { minutes: string }) => {
+  .option('--audio', 'also play the audio track, and count its frames')
+  .option('--audio-out <file>', 'save the audio (AAC as ADTS .aac; G.711 and others as the raw payload); implies --audio')
+  .action(async (serial: string, o: CamOpts & { minutes: string; audioOut?: string }) => {
     const log = logger(!!o.verbose);
+    if (o.audioOut) o.audio = true;
     const tunnel = await openTunnel(tunnelOptions(serial, o, log));
     const client = await openRtsp(tunnel, camOptions(o, log));
+    const at = client.audioTrack;
+    if (o.audio) console.log(at ? `audio: ${at.encoding} ${at.sampleRate} Hz, ${at.channels} ch` : 'audio: none (no audio track, or the device refused it)');
+    let audioFrames = 0;
+    let audioBytes = 0;
+    const audioOut = o.audioOut && at ? fs.createWriteStream(o.audioOut) : null;
+    client.on('audio', (f: AudioFrame) => {
+      audioFrames++;
+      audioBytes += f.data.length;
+      audioOut?.write(f.codec === 'aac' && at?.config ? adtsFrame(at.config, f.data) : f.data);
+    });
     let frames = 0;
     let keyframes = 0;
     let lastFrameAt = Date.now();
@@ -178,6 +194,7 @@ withCamOptions(program.command('soak').description('stream live video and report
     const end = t0 + Number(o.minutes) * 60_000;
     const report = () =>
       `${Math.round((Date.now() - t0) / 1000)}s frames=${frames} key=${keyframes} worstGap=${worstGap}ms ` +
+      (at ? `audio=${audioFrames} (${audioBytes} B) ` : '') +
       `kbps=${Math.round(((tunnel.stats.udpBytesIn + tunnel.stats.udpBytesOut) * 8) / (Date.now() - t0))} ptcp=${JSON.stringify(tunnel.stats.ptcp)}`;
     const failed = await new Promise<string | null>(resolve => {
       const timer = setInterval(() => {
@@ -190,6 +207,7 @@ withCamOptions(program.command('soak').description('stream live video and report
       void timer;
     });
     console.log(failed ? `FAIL ${failed}` : `OK ${report()}`);
+    if (audioOut) await new Promise(r => audioOut.end(r));
     tunnel.close('done');
     process.exit(failed ? 1 : 0);
   });
