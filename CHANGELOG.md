@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 (unreleased)
+## 0.1.0 (2026-12-05)
 
 First release as `dahua-instaon-p2p`, a fork of [ludufre/dahua-p2p](https://github.com/ludufre/dahua-p2p)
 1.0.0. Everything below is new in this fork.
