@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import '../helpers/keep-alive.js';
 import assert from 'node:assert/strict';
 import net from 'node:net';
 import { Duplex } from 'node:stream';

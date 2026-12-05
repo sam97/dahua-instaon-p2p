@@ -1,4 +1,5 @@
 import test from 'node:test';
+import '../helpers/keep-alive.js';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { bodies, Body, decodePacket, encodePacket, parseBody, PtcpSession, seqAfter } from '../../src/protocol/ptcp.js';
