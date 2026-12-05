@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { openTunnel, TunnelOptions } from '../transport/tunnel.js';
 import { resolveProfile } from '../protocol/profiles.js';
+import { maskSerial } from '../protocol/redact.js';
 
 function version(): string {
   // src/cli/ under tsx and dist/cli/ when built: the package root is two levels up.
@@ -18,7 +19,6 @@ function version(): string {
   return 'unknown version';
 }
 
-const maskSerial = (s: string) => (s.length > 8 ? `${s.slice(0, 4)}…${s.slice(-4)}` : '…');
 
 /** Requests the cloud answered during the handshake, as "path: status" (no addresses). */
 function stepsFrom(lines: string[]): string[] {

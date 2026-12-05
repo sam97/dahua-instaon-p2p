@@ -15,6 +15,7 @@ import crypto from 'node:crypto';
 import { DhSocket, Endpoint, Logger, resolveEndpoint } from '../protocol/dhhttp.js';
 import { authBlock, channelNonce, decryptDeviceInfo, deviceKey, DeviceInfo, sessionDecrypt, sessionEncrypt } from '../protocol/crypto.js';
 import { bodies, PtcpSession } from '../protocol/ptcp.js';
+import { maskSerial } from '../protocol/redact.js';
 import { Datagrams, directConnect, requestSign } from './direct.js';
 
 export interface HandshakeResult {
@@ -140,7 +141,7 @@ async function negotiate(
   await sock.call(main, '/probe/p2psrv');
   const online = await sock.call(main, `/online/p2psrv/${serial}`);
   const us = online.body['body/US'];
-  if (!us) throw new Error(`device ${serial} is not online in the cloud`);
+  if (!us) throw new Error(`device ${maskSerial(serial)} is not online in the cloud`);
   const relayRes = await sock.call(main, '/online/relay');
   const relayAddr = relayRes.body['body/Address'];
   if (!relayAddr) throw new Error('cloud returned no relay server');

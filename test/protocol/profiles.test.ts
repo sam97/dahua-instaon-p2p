@@ -59,19 +59,21 @@ test('custom profiles and overrides', () => {
   assert.equal(base.client.userkey, resolveProfile('easy4ip').client.userkey, 'built-in profile is not mutated');
 });
 
-test('redact hides secrets in headers, XML and JSON', () => {
+test('redact hides secrets, addresses and most of the serial in headers, paths, XML and JSON', () => {
   const line =
     'X-WSSE: UsernameToken Username="me", PasswordDigest="abc=", Nonce="1", Created="2026" ' +
     '<body><CreateDate>1</CreateDate><DevAuth>xyz</DevAuth><Nonce>5</Nonce><RandSalt>s</RandSalt><UserName>admin</UserName>' +
     '<LocalAddr>enc==</LocalAddr><Identify>1 2</Identify></body> ' +
     '{"body/LocalAddr":"10.0.0.2:1","body/Nonce":"7","body/Info":"aGk=","body/PubAddr":"1.2.3.4:5"} ' +
-    'NFPOST /relay/start/ABC123-def456 <body>';
+    '{"body/PortMapAddr":"10.9.8.7:6"} <agentAddr>5.6.7.8:9</agentAddr> ' +
+    'NFPOST /relay/start/ABC123-def456 <body> NFGET /online/p2psrv/1234567890ABCDEF NFPOST /device/1234567890ABCDEF/p2p-channel';
   const out = redact(line);
-  for (const secret of ['ABC123', '"me"', 'abc=', '"2026"', 'xyz', '>admin<', 'enc==', '10.0.0.2', 'aGk=', '>s<']) {
+  for (const secret of ['ABC123', '"me"', 'abc=', '"2026"', 'xyz', '>admin<', 'enc==', '10.0.0.2', 'aGk=', '>s<',
+    '1.2.3.4', '10.9.8.7', '5.6.7.8', '567890AB']) {
     assert.ok(!out.includes(secret), `leaked ${secret}: ${out}`);
   }
   assert.ok(out.includes('<Identify>1 2</Identify>'));
-  assert.ok(out.includes('"body/PubAddr":"1.2.3.4:5"'));
+  assert.ok(out.includes('/online/p2psrv/1234…CDEF') && out.includes('/device/1234…CDEF/p2p-channel'), out);
 });
 
 test('doctor fails clearly, without a network call, when the instaon key is missing', async () => {
