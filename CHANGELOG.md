@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.1 (2026-12-10)
+
+### Fixed
+
+- **Errors no longer carry the serial, a relay token or the device's address.** Error messages
+  reach apps' normal logs (for example the supervisor's backoff detail), and a cloud error showed
+  its request path with the full serial (`/probe/device/{SN}: 404 Not Found`), a timeout the
+  device's address. Now `DhSocket.call` redacts the path, timeouts mask the address, and the
+  supervisor redacts every state detail, `stats.lastError` and `down` reason. New: `redactError()`,
+  which is `redact()` plus bare IPv4 addresses (loopback kept).
+
 ## 0.2.0 (2026-12-06)
 
 ### Added

@@ -1,6 +1,6 @@
 {
   "name": "dahua-instaon-p2p",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Dahua P2P tunnel and RTSP client for Node.js: Easy4ip (Dahua, Intelbras Mibo, Imou) and InstaOn (CP Plus), relay or direct, with channel authentication. A fork of dahua-p2p.",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
