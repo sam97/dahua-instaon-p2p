@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import dgram from 'node:dgram';
 import dns from 'node:dns/promises';
 import { CloudProfile, resolveProfile, wsseCreated } from './profiles.js';
-import { redact } from './redact.js';
+import { redact, redactError } from './redact.js';
 
 const DEFAULT_PROFILE = resolveProfile('easy4ip');
 
@@ -199,7 +199,7 @@ export class DhSocket {
       };
       const timer = setTimeout(() => {
         this.waiters = this.waiters.filter(w => w !== waiter);
-        reject(new Error(`timeout waiting for ${from.host}:${from.port}`));
+        reject(new Error(redactError(`timeout waiting for ${from.host}:${from.port}`)));
       }, timeoutMs);
       this.waiters.push(waiter);
     });
@@ -222,7 +222,8 @@ export class DhSocket {
       cseqs.push(this.request(to, path, body));
       try {
         const res = await this.readFinal(to, timeoutMs, cseqs);
-        if (res.code >= 300) throw Object.assign(new Error(`${path}: ${res.code} ${res.status}`), { code: res.code });
+        // The path can hold the serial (/probe/device/{SN}) or a relay token: hidden, as errors reach normal logs.
+        if (res.code >= 300) throw Object.assign(new Error(redact(`${path}: ${res.code} ${res.status}`)), { code: res.code });
         return res;
       } catch (err) {
         lastErr = err;

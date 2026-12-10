@@ -183,3 +183,21 @@ test('stop() sends DISC for open connections', async () => {
   await sup.stop();
   await until(() => device.discs.length === 1, 2000, 'DISC at the device');
 });
+
+test("backoff details, the last error and 'down' reasons carry no serial, token or address", async () => {
+  const leaks = ['/probe/device/ABCDEFGH12345678: 404 Not Found', 'timeout waiting for 203.0.113.7:8800'];
+  const cloud = fakeCloud(n => (n <= leaks.length ? new Error(leaks[n - 1]) : 'ok'));
+  const sup = new Supervisor({ ...base, backoffSeconds: [0.05], open: cloud.open });
+  const details: string[] = [];
+  sup.on('state', (s: SupervisorState, d?: string) => s === 'backoff' && details.push(d ?? ''));
+  sup.start();
+  await until(() => details.length === 2, 3000, 'two failed attempts');
+  const lastError = sup.stats.lastError ?? '';
+  assert.ok(await sup.waitReady(3000));
+  for (const text of [...details, lastError]) {
+    for (const leak of ['ABCDEFGH12345678', '203.0.113.7']) assert.ok(!text.includes(leak), `leaked ${leak}: ${text}`);
+  }
+  assert.match(details[0], /^\/probe\/device\/ABCD…5678: 404 Not Found; retrying in/);
+  assert.match(details[1], /^timeout waiting for <address>:8800; retrying in/);
+  await sup.stop();
+});

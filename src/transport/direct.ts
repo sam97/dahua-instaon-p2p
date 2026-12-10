@@ -28,7 +28,7 @@ function parseAddr(addr: string): Endpoint {
   const i = addr.lastIndexOf(':');
   const host = addr.slice(0, i);
   const port = Number(addr.slice(i + 1));
-  if (!/^\d+\.\d+\.\d+\.\d+$/.test(host) || !port) throw new Error(`bad device address "${addr}"`);
+  if (!/^\d+\.\d+\.\d+\.\d+$/.test(host) || !port) throw new Error('the cloud gave a device address that is not IPv4:port');
   return { host, port };
 }
 

@@ -16,6 +16,7 @@ import { EventEmitter } from 'node:events';
 import { openTunnel, Tunnel, TunnelOptions, TunnelStats } from './transport/tunnel.js';
 import { DeviceAuthFailed, DeviceAuthRequired } from './transport/handshake.js';
 import { MissingClientCredentials } from './protocol/profiles.js';
+import { redactError } from './protocol/redact.js';
 
 export type SupervisorState = 'idle' | 'connecting' | 'ready' | 'backoff' | 'stopped';
 
@@ -257,7 +258,8 @@ export class Supervisor extends EventEmitter {
   private setState(s: SupervisorState, detail?: string): void {
     if (this._state === s && !detail) return;
     this._state = s;
-    this.emit('state', s, detail);
+    // Details carry error messages, which apps log normally: no serial, token or address in them.
+    this.emit('state', s, detail === undefined ? undefined : redactError(detail));
   }
 
   private clearTimers(): void {
@@ -325,7 +327,7 @@ export class Supervisor extends EventEmitter {
   /** Records a failed attempt. Returns false when it is fatal (supervision stopped). */
   private fail(err: unknown, mayStop = true): boolean {
     this.failedAttempts++;
-    this.lastError = (err as Error)?.message ?? String(err);
+    this.lastError = redactError((err as Error)?.message ?? String(err));
     this.networkDown = isNetworkError(err);
     if (!mayStop) return true;
     if (isConfigError(err)) {
@@ -350,7 +352,7 @@ export class Supervisor extends EventEmitter {
     this.idleTimer = null;
     const healthyFor = this.readySince ? Date.now() - this.readySince : 0;
     this.readySince = null;
-    this.emit('down', reason);
+    this.emit('down', redactError(reason));
     if (this.stopping) return;
     if (this.closingIdle) {
       this.closingIdle = false;
@@ -358,7 +360,7 @@ export class Supervisor extends EventEmitter {
       this.setState('idle', reason);
       return;
     }
-    this.lastError = reason;
+    this.lastError = redactError(reason);
     this.networkDown = false;
     this.scheduleRetry(healthyFor);
   }

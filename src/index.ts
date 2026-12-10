@@ -10,7 +10,7 @@ export type { Body, PtcpPacket, PtcpStats } from './protocol/ptcp.js';
 export { DhSocket, EASY4IP, parseDhResponse, parseXmlFlat, buildDhRequest } from './protocol/dhhttp.js';
 export { resolveProfile, wsseCreated, MissingClientCredentials } from './protocol/profiles.js';
 export type { CloudProfile, ProfileName, ClientCredentials, WsseTimeStyle } from './protocol/profiles.js';
-export { redact } from './protocol/redact.js';
+export { redact, redactError } from './protocol/redact.js';
 export { decryptDeviceInfo, deviceKey, sessionEncrypt, sessionDecrypt, devAuth, authBlock } from './protocol/crypto.js';
 export type { DeviceInfo } from './protocol/crypto.js';
 export { RtspClient, Depacketizer, parseSdpVideo } from './media/rtsp.js';
